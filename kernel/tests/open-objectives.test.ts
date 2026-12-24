@@ -26,6 +26,9 @@ function buildConfig(overrides: Partial<Config> = {}): Config {
       minGrowthFloor: 5000,
       minGrowthRatio: 0.45,
       emergencyThresholdPct: 0.98,
+      // Keep the count-trigger path reachable for this distillation test
+      // (JiewiW's pending-mass benefit gate is disabled explicitly).
+      minPressureBenefitTokens: 0,
     },
     promotionThreshold: 5,
     truncate: { threshold: 1 },

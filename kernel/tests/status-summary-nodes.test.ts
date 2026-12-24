@@ -233,7 +233,7 @@ test("overview: summary-node mass is no longer double-counted in the text bucket
   );
   assert.ok(
     report.includes(
-      'Tip: call again with scope:"uncompressed" for the compressible-ranges listing (view:"messages" drills into individual refs)',
+      'Tip: buildStatusReport({scope:"uncompressed", view:"messages", tool:"text"}) for per-message listing',
     ),
     report,
   );

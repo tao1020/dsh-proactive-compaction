@@ -20,6 +20,10 @@ function buildConfig(overrides: Partial<Config> = {}): Config {
       minGrowthFloor: 5000,
       minGrowthRatio: 0.45,
       emergencyThresholdPct: 0.98,
+      // JiewiW's count-trigger contract gates T2/T3 on pending mass >=
+      // minPressureBenefit; these count-path tests predate that gate, so
+      // restore the documented any-pending behavior (explicit 0).
+      minPressureBenefitTokens: 0,
     },
     promotionThreshold: 5,
     truncate: { threshold: 1 },

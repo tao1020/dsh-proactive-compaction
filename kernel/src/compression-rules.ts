@@ -18,6 +18,12 @@
  * tier — ref-based media (remote URL / file id) became foldable; its handles ride the
  * stored summary mechanically (MEDIA REFS section) and the summarizer must keep them
  * verbatim at every tier.
+ *
+ * 2026-12-06 amendment (#8325): "User characterization stays historical" bullet added
+ * to HOW_TO_COMPRESS_RULES — write-side only. Replay experiments showed summaries that
+ * portray the user as impatient / repeating / waiting teach the model that reads them to
+ * imagine "the user is here again, pushing"; read-side warnings were tested and
+ * backfired, so the fix lives in the writing rules.
  */
 
 /** Opt-in language-preservation rule (#493): summaries must be written in the
@@ -54,6 +60,7 @@ KEEP VERBATIM — never paraphrase or abbreviate these (ordered by priority — 
 - Constraints discovered ("must support Node 22", "no new dependencies", "AGENTS.md forbids \`as any\`").
 - Exact values: versions, config keys, thresholds, magic numbers.
 - The user's overall goal and its evolution — the big-picture objective plus pivots (e.g., "initially: fix bug X → pivoted to: refactor module Y after discovering root cause"), as it stood at the END of the range.
+- User characterization stays historical — when you record a user request or open work, write it as neutral fact: what the user asked for, how far it got, and what comes next (e.g. \`user asked for X (m0123); baseline measured 222 tok/s; next: profiling\`). NEVER describe the user as "impatient", "repeating or re-sending instructions", "currently asking", or "waiting for a reply" — even when the source conversation really did sound that way. Your summary will be read by a model whose context may contain no live user message at all; user-present phrasing teaches it to imagine "the user is here again, pushing". Tone survives only as ref-anchored attributed history (per the User-intent quote-fidelity rule above), never as a live "user is present now" signal.
 - Purpose behind each significant action — preserve not just what was done but why: the hypothesis behind each experiment, the question behind each exploration, the task goal behind each work action. Without purpose, the summary reads as disconnected technical steps with no through-line.
 - Open questions and unresolved TODOs — losing these changes what work appears to remain.
 - Media re-access handles — URLs and file IDs attached to the range (images or files referenced rather than inlined) MUST appear verbatim in the summary: after folding they are the only way to re-access the payload (decompress restores the original message itself). Preserve any \`MEDIA REFS\` section verbatim — never alter, reorder, or drop its entries.

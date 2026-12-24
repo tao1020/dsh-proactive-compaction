@@ -6,12 +6,13 @@ import {
   ManualCompactionError
 } from "@deepseek-ai/dsh-compaction";
 
-// kernel/dist/chunk-S7C32MFG.js
+// kernel/dist/chunk-VKVBBMTU.js
 import { createRequire } from "module";
 var REF_WIDTH = 5;
 var MIN_INDEX = 1;
 var MAX_INDEX = 9999999;
 var REF_PATTERN = /^m0*(\d{1,7})$/;
+var CONTENT_HASH_ID_RE = /^h_[0-9a-f]{16}(?:_\d+)?(?:#.*)?$/;
 var BLOCKED_REF = "BLOCKED";
 function indexToRef(index) {
   if (!Number.isInteger(index) || index < MIN_INDEX || index > MAX_INDEX) {
@@ -52,6 +53,11 @@ function assignRefs(messages, options) {
   }
   for (const message of messages) {
     if (!message.id || options.shouldSkip?.(message)) continue;
+    if (options.egressPlaneOn === true && CONTENT_HASH_ID_RE.test(message.id)) {
+      throw new Error(
+        `rid-channel identity violation: message id ${message.id} is a content hash on the egress plane; the egress plane must stamp rid identity (not h_) (#8797)`
+      );
+    }
     const protectedNow = options.isProtected?.(message) ?? false;
     const prev = map.byRaw[message.id];
     if (prev) {
@@ -74,6 +80,11 @@ function assignRefs(messages, options) {
         if (ledgerSeq >= cursor) cursor = ledgerSeq + 1;
         continue;
       }
+    }
+    if (options.egressPlaneOn === true) {
+      throw new Error(
+        `rid-channel identity violation: message ${message.id} reached the kernel ref allocator without a usable ledgerSeq on the egress plane (ledgerSeq=${String(ledgerSeq)}); the flow-table rid is the sole numbering authority and the kernel must never mint its own ref number (#9029)`
+      );
     }
     const ref = allocateFreeRef(map, cursor);
     cursor = ref.index + 1;
@@ -141,6 +152,7 @@ KEEP VERBATIM \u2014 never paraphrase or abbreviate these (ordered by priority \
 - Constraints discovered ("must support Node 22", "no new dependencies", "AGENTS.md forbids \`as any\`").
 - Exact values: versions, config keys, thresholds, magic numbers.
 - The user's overall goal and its evolution \u2014 the big-picture objective plus pivots (e.g., "initially: fix bug X \u2192 pivoted to: refactor module Y after discovering root cause"), as it stood at the END of the range.
+- User characterization stays historical \u2014 when you record a user request or open work, write it as neutral fact: what the user asked for, how far it got, and what comes next (e.g. \`user asked for X (m0123); baseline measured 222 tok/s; next: profiling\`). NEVER describe the user as "impatient", "repeating or re-sending instructions", "currently asking", or "waiting for a reply" \u2014 even when the source conversation really did sound that way. Your summary will be read by a model whose context may contain no live user message at all; user-present phrasing teaches it to imagine "the user is here again, pushing". Tone survives only as ref-anchored attributed history (per the User-intent quote-fidelity rule above), never as a live "user is present now" signal.
 - Purpose behind each significant action \u2014 preserve not just what was done but why: the hypothesis behind each experiment, the question behind each exploration, the task goal behind each work action. Without purpose, the summary reads as disconnected technical steps with no through-line.
 - Open questions and unresolved TODOs \u2014 losing these changes what work appears to remain.
 - Media re-access handles \u2014 URLs and file IDs attached to the range (images or files referenced rather than inlined) MUST appear verbatim in the summary: after folding they are the only way to re-access the payload (decompress restores the original message itself). Preserve any \`MEDIA REFS\` section verbatim \u2014 never alter, reorder, or drop its entries.
@@ -332,7 +344,7 @@ function advanceSurvival(state, promotionThreshold) {
   }
 }
 
-// kernel/dist/chunk-OVXF3W7V.js
+// kernel/dist/chunk-FZOZ53CR.js
 var USER_VERBATIM_PROVENANCES = /* @__PURE__ */ new Set(["user-turn", "user-material"]);
 function isUserVerbatimProvenance(provenance) {
   return provenance !== void 0 && USER_VERBATIM_PROVENANCES.has(provenance);
@@ -364,13 +376,23 @@ function baseIdOf(id) {
 function isCovered(id, coveredBases) {
   return coveredBases.has(baseIdOf(id));
 }
+function coveredRangesOf(block) {
+  if (Array.isArray(block.coveredRanges)) {
+    return block.coveredRanges.filter(
+      (r) => r != null && Number.isSafeInteger(r.start) && Number.isSafeInteger(r.end) && r.start >= 0 && r.end >= r.start
+    );
+  }
+  const legacy = block;
+  if (typeof legacy.startSeq === "number" && typeof legacy.endSeq === "number" && legacy.startSeq >= 0 && legacy.endSeq >= legacy.startSeq) {
+    return [{ start: legacy.startSeq, end: legacy.endSeq }];
+  }
+  return [];
+}
 function coveredSeqIntervals(state) {
   const intervals = [];
   for (const block of state.blocks) {
     if (!block.active) continue;
-    if (typeof block.startSeq === "number" && typeof block.endSeq === "number" && block.startSeq >= 0 && block.endSeq >= block.startSeq) {
-      intervals.push({ start: block.startSeq, end: block.endSeq });
-    }
+    intervals.push(...coveredRangesOf(block));
   }
   return intervals;
 }
@@ -460,6 +482,7 @@ function collectSummaryAnchors(state, baseIndexById, summaryIndexById, fallbackI
         blockId: block.blockId,
         summary: block.summary,
         topic: block.topic,
+        carrierRid: block.carrierRid,
         insertAt: existingIndex
       });
       continue;
@@ -476,6 +499,7 @@ function collectSummaryAnchors(state, baseIndexById, summaryIndexById, fallbackI
       blockId: block.blockId,
       summary: block.summary,
       topic: block.topic,
+      carrierRid: block.carrierRid,
       // Unresolved (no anchor id present in this input): park before the
       // newest user message — see prune() for the #3640/#2733 reasoning.
       // Tail-parking (the pre-#3640 behavior) let stale summaries land after
@@ -596,7 +620,13 @@ ${body}`;
     id: summaryMessageId(anchor.blockId),
     role: "system",
     contentType: "text",
-    text
+    text,
+    // #9004: stamp the booked carrier rid as ledgerSeq (the kernel's
+    // message-level rid carrier — stripped from recorded bytes, never on the
+    // wire) so the record leg binds the carrier by rid, retiring its last
+    // msgid-keyed lookup. Absent until the host writes the fold's booking
+    // back — the carrier then enters fresh (#9010).
+    ...anchor.carrierRid !== void 0 ? { ledgerSeq: anchor.carrierRid } : {}
   };
 }
 function stripOrphanedToolResults(messages) {
@@ -1260,12 +1290,20 @@ function remintCoveredLiveIds(messages, state) {
   return changed ? next : messages;
 }
 function blockSeqPresent(block, messages) {
-  if (typeof block.startSeq !== "number" || typeof block.endSeq !== "number" || block.startSeq < 0 || block.endSeq < block.startSeq) {
-    return false;
-  }
+  const ranges = coveredRangesOf(block);
+  if (ranges.length === 0) return false;
   for (const message of messages) {
     const seq = message.ledgerSeq;
-    if (typeof seq === "number" && Number.isInteger(seq) && seq >= block.startSeq && seq <= block.endSeq) {
+    if (typeof seq !== "number" || !Number.isInteger(seq)) continue;
+    for (const r of ranges) {
+      if (seq >= r.start && seq <= r.end) return true;
+    }
+  }
+  return false;
+}
+function hasVisibleCompressCall(messages) {
+  for (const message of messages) {
+    if (message.contentType === "tool-call" && typeof message.toolCallId === "string" && message.toolCallId.length > 0 && message.toolName === "compress") {
       return true;
     }
   }
@@ -1278,6 +1316,7 @@ function syncBlocks(messages, state) {
     if (typeof message.id === "string") presentBases.add(baseIdOf(message.id));
   }
   const deactivated = [];
+  const freshFold = hasVisibleCompressCall(messages);
   const result = {
     blocks: state.blocks.map((block) => ({
       ...block,
@@ -1370,7 +1409,7 @@ function syncBlocks(messages, state) {
     }
     block.active = true;
     const stillPresent = block.effectiveMessageIds.some((id) => presentBases.has(baseIdOf(id))) || presentIds.has(summaryMessageId(block.blockId)) || blockSeqPresent(block, messages);
-    if (!stillPresent) {
+    if (!stillPresent && !freshFold) {
       block.active = false;
       deactivated.push(block.blockId);
     }
@@ -1438,10 +1477,6 @@ function defaultConfig(modelContextLimit, overrides = {}) {
       contextThresholdPct: 0,
       excludeTools: []
     },
-    crush: {
-      enabled: false,
-      minReduction: 0.1
-    },
     ccr: {
       enabled: false,
       toolName: "acp_retrieve",
@@ -1458,7 +1493,6 @@ function defaultConfig(modelContextLimit, overrides = {}) {
     truncate: { ...base.truncate, ...overrides.truncate },
     compress: { ...base.compress, ...overrides.compress },
     absorb: overrides.absorb ? { ...base.absorb, ...overrides.absorb } : base.absorb,
-    crush: overrides.crush ? { ...base.crush, ...overrides.crush } : base.crush,
     ccr: overrides.ccr ? { ...base.ccr, ...overrides.ccr } : base.ccr
   };
 }
@@ -1466,6 +1500,14 @@ function validateConfig(config) {
   const errors = [];
   if (!Number.isFinite(config.modelContextLimit) || config.modelContextLimit <= 0) {
     errors.push("modelContextLimit must be a positive number");
+  }
+  if (config.bandBaseLimit !== void 0 && (!Number.isFinite(config.bandBaseLimit) || config.bandBaseLimit <= 0 || config.bandBaseLimit < config.modelContextLimit)) {
+    errors.push(
+      "bandBaseLimit must be a positive number not below modelContextLimit (pre-reservation window for the nudge percentage bands)"
+    );
+  }
+  if (config.turnAligned !== void 0 && typeof config.turnAligned !== "boolean") {
+    errors.push("turnAligned must be a boolean when set (#8432 turn-aligned folding)");
   }
   if (config.nudge.minContextLimitPct > config.nudge.maxContextLimitPct) {
     errors.push(
@@ -1539,27 +1581,6 @@ function validateConfig(config) {
       errors.push("rules.maxRuleChars must be >= 1");
     }
   }
-  if (config.crush) {
-    if (!Number.isFinite(config.crush.minReduction) || config.crush.minReduction <= 0 || config.crush.minReduction > 1) {
-      errors.push("crush.minReduction must be in (0, 1]");
-    }
-    if (config.crush.strategies) {
-      for (const [id, ov] of Object.entries(config.crush.strategies)) {
-        if (!ov || typeof ov !== "object" || Array.isArray(ov)) {
-          errors.push(`crush.strategies.${id} must be an object`);
-          continue;
-        }
-        if (ov.enabled !== void 0 && typeof ov.enabled !== "boolean") {
-          errors.push(`crush.strategies.${id}.enabled must be a boolean`);
-        }
-        if (ov.excludeTools !== void 0 && (!Array.isArray(ov.excludeTools) || ov.excludeTools.some((t) => typeof t !== "string"))) {
-          errors.push(
-            `crush.strategies.${id}.excludeTools must be a string array`
-          );
-        }
-      }
-    }
-  }
   if (config.ccr) {
     if (config.ccr.enabled && !config.ccr.toolName) {
       errors.push("ccr.toolName must be a non-empty string when enabled");
@@ -1614,7 +1635,9 @@ var COMPRESS_TOOL_OPENAI = {
 };
 var TEXT_ACP_TAGS_DEFAULT = `ACP TAGS
 
-Addressable messages in the conversation are annotated with a <acp tokens="2.1K" type="tool:bash">m00175</acp> tag showing its reference ID, approximate token size, and content type. These tags are system metadata. NEVER echo these history tags. Use only the ref ID (e.g. m00005), never the XML wrapper.`;
+Addressable messages in the conversation are annotated with a <acp tokens="2.1K" type="tool:bash">m00175</acp> tag showing its reference ID, approximate token size, and content type. These tags are system metadata. NEVER echo these history tags. Use only the ref ID (e.g. m00005), never the XML wrapper.
+
+Tags appear on many but not all messages \u2014 reasoning, tool-call arguments, and structured (image) tool results are never tagged. Every message still has a ref, assigned in conversation order, so an untagged message sits between its tagged neighbors; a turn's thinking, tool call, and its result are one unit \u2014 cite a ref on any message of the unit to reference or compress the whole unit.`;
 var TEXT_PROMPT_SECTIONS = [
   ["acpTags", TEXT_ACP_TAGS_DEFAULT],
   [
@@ -1662,7 +1685,9 @@ var HYBRID_PROMPT_SECTIONS = [
     "acpTags",
     `ACP TAGS
 
-Addressable messages in the conversation are annotated with a <acp> tag showing its reference ID, approximate token size, and content type. These tags are system metadata. NEVER echo these history tags. Use only the ref ID (e.g. m00005), never the XML wrapper.`
+Addressable messages in the conversation are annotated with a <acp> tag showing its reference ID, approximate token size, and content type. These tags are system metadata. NEVER echo these history tags. Use only the ref ID (e.g. m00005), never the XML wrapper.
+
+Tags appear on many but not all messages \u2014 reasoning, tool-call arguments, and structured (image) tool results are never tagged. Every message still has a ref, assigned in conversation order, so an untagged message sits between its tagged neighbors; a turn's thinking, tool call, and its result are one unit \u2014 cite a ref on any message of the unit to reference or compress the whole unit.`
   ],
   [
     "textProtocol",
@@ -3372,6 +3397,48 @@ function compactCompressText(text) {
   );
   return changed ? prefix + out : null;
 }
+function isSignatureAnchorAt(messages, i) {
+  if (i > 0 && messages[i - 1].contentType === "tool-call") return false;
+  const m = messages[i];
+  const signed = typeof m.googleThoughtSignature === "string" && m.googleThoughtSignature.length > 0 || typeof m.thinkingSignature === "string" && m.thinkingSignature.length > 0;
+  if (!signed) return false;
+  return i + 1 < messages.length && messages[i + 1].contentType === "tool-call";
+}
+function isLineFormCall(text) {
+  const raw = text ?? "";
+  const start = raw.indexOf("{");
+  if (start < 0) return false;
+  let parsed;
+  try {
+    parsed = JSON.parse(raw.slice(start));
+  } catch {
+    return false;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+  const obj = parsed;
+  if (typeof obj.content !== "string") return false;
+  const content = obj.content;
+  if (content.trim().length === 0) return false;
+  try {
+    if (Array.isArray(JSON.parse(content))) return false;
+  } catch {
+  }
+  try {
+    const ranges = parseCompressArgs(raw.slice(start)).ranges;
+    return ranges.length > 0 && ranges.every((r) => r.startRef.startsWith("m") && r.endRef.startsWith("m"));
+  } catch {
+    return false;
+  }
+}
+function staleCallStub(blockIds) {
+  const first = blockIds.split(", ")[0] ?? "";
+  return JSON.stringify({
+    content: `[stale compress \u2014 summary archived${blockIds ? ` in block(s) ${blockIds}` : ""}${first ? `; restore with decompress({ blockId: "${first}" })` : ""}]`
+  });
+}
+function staleResultStub(blockIds) {
+  return `[Compressed \u2014 stale pair retired to a recall pointer; summary archived${blockIds ? ` in block(s) ${blockIds}` : ""}, restore with decompress; see the block ledger above for the full record`;
+}
 function hideConsumedCompressCalls(state, messages, isCompressTool = (name) => name === COMPRESS_TOOL_NAME) {
   const allBlockCallIds = /* @__PURE__ */ new Set();
   const activeCallIds = /* @__PURE__ */ new Set();
@@ -3398,6 +3465,20 @@ function hideConsumedCompressCalls(state, messages, isCompressTool = (name) => n
       liveRangeKeysByCallId.set(block.compressCallId, keys);
     }
     keys.add(rangeKey(block.startRef, block.endRef));
+  }
+  const consumedBlockIds = /* @__PURE__ */ new Set();
+  for (const block of state.blocks) {
+    for (const consumedId of block.directBlockIds) consumedBlockIds.add(consumedId);
+  }
+  const consumedCarrierByCallId = /* @__PURE__ */ new Map();
+  for (const block of state.blocks) {
+    if (!block.compressCallId) continue;
+    const consumed = consumedBlockIds.has(block.blockId);
+    const prev = consumedCarrierByCallId.get(block.compressCallId);
+    consumedCarrierByCallId.set(
+      block.compressCallId,
+      prev === void 0 ? consumed : prev && consumed
+    );
   }
   const resolveFate = (message) => {
     const id = message.toolCallId;
@@ -3428,7 +3509,7 @@ function hideConsumedCompressCalls(state, messages, isCompressTool = (name) => n
     const callId = messages[i].toolCallId;
     if (!info.isCompressCall || !callId) continue;
     let hide = false;
-    if (info.fate === "inactive") {
+    if (info.fate === "inactive" && consumedCarrierByCallId.get(callId) === true) {
       hide = true;
     } else if (info.fate === "orphan") {
       const ref = state.messageRefs.byRaw[messages[i].id];
@@ -3448,11 +3529,114 @@ function hideConsumedCompressCalls(state, messages, isCompressTool = (name) => n
     if (hide) hiddenCallIds.add(callId);
     else keepCallIds.add(callId);
   }
+  for (let i = 0; i < messages.length; i++) {
+    const message = messages[i];
+    if (message.contentType !== "tool-call" || !message.toolCallId) continue;
+    if (!hiddenCallIds.has(message.toolCallId)) continue;
+    if (!isSignatureAnchorAt(messages, i)) continue;
+    hiddenCallIds.delete(message.toolCallId);
+    keepCallIds.add(message.toolCallId);
+  }
   const fateByCallId = /* @__PURE__ */ new Map();
   for (let i = 0; i < messages.length; i++) {
     const info = infos[i];
     const callId = messages[i].toolCallId;
     if (info.isCompressCall && callId) fateByCallId.set(callId, info.fate);
+  }
+  const blockIdsByCallId = /* @__PURE__ */ new Map();
+  const blockIdsByRangeKey = /* @__PURE__ */ new Map();
+  const activeBlockIds = /* @__PURE__ */ new Set();
+  for (const block of state.blocks) {
+    if (!block.blockId) continue;
+    if (block.active) activeBlockIds.add(block.blockId);
+    if (block.compressCallId) {
+      const byId = blockIdsByCallId.get(block.compressCallId) ?? [];
+      byId.push(block.blockId);
+      blockIdsByCallId.set(block.compressCallId, byId);
+    }
+    if (block.startRef !== void 0 && block.endRef !== void 0) {
+      const k = rangeKey(block.startRef, block.endRef);
+      const byRange = blockIdsByRangeKey.get(k) ?? [];
+      byRange.push(block.blockId);
+      blockIdsByRangeKey.set(k, byRange);
+    }
+  }
+  const preferActive = (ids) => {
+    const act = ids.filter((bid) => activeBlockIds.has(bid));
+    return act.length > 0 ? act : ids;
+  };
+  const pairedResultText = (index, callId) => {
+    for (let j = index + 1; j < messages.length; j++) {
+      const m = messages[j];
+      if (m.contentType !== "tool-result") continue;
+      if (m.toolCallId === callId) return m.text;
+    }
+    return void 0;
+  };
+  const isSuccessfulLineForm = (index, message) => message.toolName === COMPRESS_TOOL_NAME && !!message.toolCallId && isLineFormCall(message.text) && (pairedResultText(index, message.toolCallId) ?? "").startsWith(
+    "[Compressed "
+  );
+  const staleBlockIds = (callId) => {
+    const direct = blockIdsByCallId.get(callId);
+    return direct && direct.length > 0 ? preferActive(direct).join(", ") : "";
+  };
+  const claimedBlocks = (index, callId) => {
+    const out = [];
+    const direct = blockIdsByCallId.get(callId);
+    if (direct) {
+      for (const bid of direct) if (!out.includes(bid)) out.push(bid);
+    }
+    for (const k of quotedRangeKeys(messages[index].text)) {
+      const byRange = blockIdsByRangeKey.get(k);
+      if (byRange) {
+        for (const bid of byRange) if (!out.includes(bid)) out.push(bid);
+      }
+    }
+    return out;
+  };
+  let newestLineFormSuccess = -1;
+  const successLineFormIndices = [];
+  for (let i = 0; i < messages.length; i++) {
+    const info = infos[i];
+    if (!info.isCompressCall || hiddenCallIds.has(messages[i].toolCallId ?? ""))
+      continue;
+    if (isSuccessfulLineForm(i, messages[i])) {
+      newestLineFormSuccess = i;
+      successLineFormIndices.push(i);
+    }
+  }
+  const claimants = /* @__PURE__ */ new Map();
+  for (const i of successLineFormIndices) {
+    const callId = messages[i].toolCallId;
+    for (const bid of claimedBlocks(i, callId)) {
+      const s = claimants.get(bid) ?? /* @__PURE__ */ new Set();
+      s.add(callId);
+      claimants.set(bid, s);
+    }
+  }
+  const staleLineFormCallIds = /* @__PURE__ */ new Set();
+  const staleBlockIdsByCall = /* @__PURE__ */ new Map();
+  if (newestLineFormSuccess >= 0) {
+    for (let i = 0; i < newestLineFormSuccess; i++) {
+      const info = infos[i];
+      const message = messages[i];
+      if (!info.isCompressCall || hiddenCallIds.has(message.toolCallId ?? ""))
+        continue;
+      if (!isSuccessfulLineForm(i, message)) continue;
+      const signed = message;
+      if (typeof signed.googleThoughtSignature === "string" && signed.googleThoughtSignature.length > 0 || typeof signed.thinkingSignature === "string" && signed.thinkingSignature.length > 0)
+        continue;
+      const callId = message.toolCallId;
+      const blocks = claimedBlocks(i, callId);
+      if (blocks.length === 0) continue;
+      const unique = blocks.every((bid) => {
+        const s = claimants.get(bid);
+        return s !== void 0 && s.size === 1 && s.has(callId);
+      });
+      if (!unique) continue;
+      staleLineFormCallIds.add(callId);
+      staleBlockIdsByCall.set(callId, staleBlockIds(callId) || preferActive(blocks).join(", "));
+    }
   }
   let hidden = 0;
   const hiddenOrphanRefs = [];
@@ -3476,6 +3660,23 @@ function hideConsumedCompressCalls(state, messages, isCompressTool = (name) => n
     if (message.contentType === "tool-result" && message.toolCallId && hiddenCallIds.has(message.toolCallId)) {
       hidden++;
       rememberHiddenRef(message);
+      continue;
+    }
+    if (info.isCompressCall && message.toolCallId && staleLineFormCallIds.has(message.toolCallId)) {
+      const raw = message.text ?? "";
+      const start = raw.indexOf("{");
+      const prefix = start > 0 ? raw.slice(0, start) : "";
+      result.push({
+        ...message,
+        text: prefix + staleCallStub(staleBlockIdsByCall.get(message.toolCallId) ?? "")
+      });
+      continue;
+    }
+    if (message.contentType === "tool-result" && message.toolCallId && staleLineFormCallIds.has(message.toolCallId)) {
+      result.push({
+        ...message,
+        text: staleResultStub(staleBlockIdsByCall.get(message.toolCallId) ?? "")
+      });
       continue;
     }
     if (info.isCompressCall && message.toolCallId && keepCallIds.has(message.toolCallId)) {
@@ -3600,1309 +3801,6 @@ function appendAbsorbPrompts(messages, state, config, tokenCount, countTokens) {
   });
   return { messages: out, promptedCount };
 }
-var DEFAULT_CRUSH_CONFIG = {
-  enabled: false,
-  minReduction: 0.1
-};
-var MAX_INPUT_CHARS = 2e6;
-var MAX_DEPTH = 12;
-var MAX_FOLDS = 1e3;
-var RUN_MIN = 4;
-var HOIST_MIN = 4;
-var CODE_KEEP_RATIO = 0.97;
-var CRUSH_KEY = "__acp_crush";
-function isPlainObject(v) {
-  if (typeof v !== "object" || v === null || Array.isArray(v)) return false;
-  const p = Object.getPrototypeOf(v);
-  return p === null || p === Object.prototype;
-}
-function classifyCrushText(text) {
-  const trimmed = text.trim();
-  if (trimmed.startsWith("{") && trimmed.endsWith("}") || trimmed.startsWith("[") && trimmed.endsWith("]"))
-    return "json";
-  if (detectLanguage(text) !== null) return "code";
-  return "log";
-}
-function crushText(text, options = {}) {
-  const countTokens = options.countTokens ?? defaultCountTokens;
-  const minReduction = options.minReduction ?? DEFAULT_CRUSH_CONFIG.minReduction;
-  const meta = options.meta ?? {};
-  if (text.length === 0 || text.length > MAX_INPUT_CHARS) return null;
-  const rawTok = countTokens(text);
-  if (rawTok <= 0) return null;
-  const kind = classifyCrushText(text);
-  const wanted = options.plugins ?? registeredPlugins();
-  for (const plugin of wanted) {
-    let res;
-    try {
-      if (!Array.isArray(plugin.kinds) || !plugin.kinds.includes(kind))
-        continue;
-      res = plugin.run(text, meta);
-    } catch {
-      continue;
-    }
-    if (!res || typeof res.text !== "string" || res.text === "" || res.text === text)
-      continue;
-    const newTok = countTokens(res.text);
-    const reduction = (rawTok - newTok) / rawTok;
-    if (reduction < minReduction) continue;
-    if (kind === "log" && res.lossy && !errorLinesSurvive(text, res.text))
-      continue;
-    const out = {
-      text: res.text,
-      strategy: plugin.id,
-      lossy: res.lossy
-    };
-    if (res.stats) out.stats = res.stats;
-    return out;
-  }
-  return null;
-}
-function canonOf(v, cache2) {
-  if (!isPlainObject(v) && !Array.isArray(v))
-    return JSON.stringify(v) ?? "null";
-  const key = v;
-  const hit = cache2.get(key);
-  if (hit !== void 0) return hit;
-  let s;
-  if (Array.isArray(v)) {
-    s = `[${v.map((e) => canonOf(e, cache2)).join(",")}]`;
-  } else {
-    const entries = Object.entries(v).map(([k, val]) => `${JSON.stringify(k)}:${canonOf(val, cache2)}`).sort();
-    s = `{${entries.join(",")}}`;
-  }
-  cache2.set(key, s);
-  return s;
-}
-function strLen(v) {
-  return JSON.stringify(v).length;
-}
-function compactValue(v, depth, stats, cache2) {
-  if (depth > MAX_DEPTH || stats.folds >= MAX_FOLDS) return v;
-  if (Array.isArray(v)) return compactArray(v, depth, stats, cache2);
-  if (isPlainObject(v)) {
-    let changed = false;
-    const out = {};
-    for (const [k, val] of Object.entries(v)) {
-      const nv = compactValue(val, depth + 1, stats, cache2);
-      out[k] = nv;
-      if (nv !== val) changed = true;
-    }
-    return changed ? out : v;
-  }
-  return v;
-}
-function compactArray(arr, depth, stats, cache2) {
-  const n = arr.length;
-  if (n < RUN_MIN && n < HOIST_MIN)
-    return arr.map((e) => compactValue(e, depth + 1, stats, cache2));
-  if (stats.folds >= MAX_FOLDS) return arr;
-  const plainStats = { folds: 0 };
-  const plain = arr.map((e) => compactValue(e, depth + 1, plainStats, cache2));
-  let winner = plain;
-  let winnerLen = strLen(plain);
-  let winnerFolds = plainStats.folds;
-  if (n >= RUN_MIN) {
-    const rf = buildRunFold(arr, depth, cache2);
-    if (rf && rf.len < winnerLen) {
-      winner = rf.value;
-      winnerLen = rf.len;
-      winnerFolds = rf.folds;
-    }
-  }
-  if (n >= HOIST_MIN && arr.every((e) => isPlainObject(e))) {
-    const hc = buildConstHoist(arr, depth, cache2);
-    if (hc && hc.len < winnerLen) {
-      winner = hc.value;
-      winnerLen = hc.len;
-      winnerFolds = hc.folds;
-    }
-  }
-  stats.folds += winnerFolds;
-  return winner;
-}
-function isRunMarker(v) {
-  return isPlainObject(v) && v[CRUSH_KEY] === "identical-run";
-}
-function buildRunFold(arr, depth, cache2) {
-  const n = arr.length;
-  const canon = arr.map((e) => canonOf(e, cache2));
-  const segs = [];
-  let runs = 0;
-  let i = 0;
-  while (i < n) {
-    let j = i;
-    while (j + 1 < n && canon[j + 1] === canon[i]) j++;
-    const runLen = j - i + 1;
-    if (runLen >= RUN_MIN) {
-      segs.push({ [CRUSH_KEY]: "identical-run", count: runLen, item: arr[i] });
-      runs++;
-    } else {
-      for (let k = i; k <= j; k++) segs.push(arr[k]);
-    }
-    i = j + 1;
-  }
-  if (runs === 0) return null;
-  const inner = { folds: 0 };
-  const final = segs.map(
-    (s) => isRunMarker(s) ? { ...s, item: compactValue(s.item, depth + 1, inner, cache2) } : compactValue(s, depth + 1, inner, cache2)
-  );
-  return { value: final, len: strLen(final), folds: runs + inner.folds };
-}
-function buildConstHoist(arr, depth, cache2) {
-  const n = arr.length;
-  const keys = [];
-  const seen = /* @__PURE__ */ new Set();
-  for (const e of arr) {
-    for (const k of Object.keys(e)) {
-      if (!seen.has(k)) {
-        seen.add(k);
-        keys.push(k);
-      }
-    }
-  }
-  const first = arr[0];
-  if (!first) return null;
-  const constKeys = [];
-  for (const k of keys) {
-    if (!(k in first)) continue;
-    const c0 = canonOf(first[k], cache2);
-    let constant = true;
-    for (let i = 1; i < n; i++) {
-      const row = arr[i];
-      if (!(k in row) || canonOf(row[k], cache2) !== c0) {
-        constant = false;
-        break;
-      }
-    }
-    if (constant) constKeys.push(k);
-  }
-  if (constKeys.length === 0) return null;
-  const constSet = new Set(constKeys);
-  const constObj = {};
-  for (const k of constKeys) constObj[k] = first[k];
-  const items = arr.map((e) => {
-    const o = {};
-    for (const [k, v] of Object.entries(e)) {
-      if (!constSet.has(k)) o[k] = v;
-    }
-    return o;
-  });
-  const hasVarying = items.some((o) => Object.keys(o).length > 0);
-  const inner = { folds: 0 };
-  const env = {
-    [CRUSH_KEY]: "rows",
-    rows: n,
-    const: compactValue(constObj, depth + 1, inner, cache2)
-  };
-  if (hasVarying)
-    env.items = items.map((it) => compactValue(it, depth + 1, inner, cache2));
-  const len = strLen(env);
-  if (len >= strLen(arr)) return null;
-  return { value: env, len, folds: 1 + inner.folds };
-}
-function crushJson(text) {
-  const parsed = JSON.parse(text);
-  const cache2 = /* @__PURE__ */ new Map();
-  const stats = { folds: 0 };
-  const out = compactValue(parsed, 0, stats, cache2);
-  if (stats.folds === 0) return null;
-  const s = JSON.stringify(out);
-  return s.length < text.length ? s : null;
-}
-function detectLanguage(text) {
-  const sample = text.split(/\r?\n/).slice(0, 300);
-  let py = 0;
-  let js = 0;
-  for (const line of sample) {
-    if (/^\s*#!.*python/.test(line)) py += 4;
-    if (/^\s*(async\s+)?def\s+\w/.test(line) || /^\s*class\s+\w/.test(line))
-      py += 2;
-    if (/\bfrom\s+['"]/.test(line) || /^\s*import\s+['"]/.test(line)) js += 2;
-    else if (/^\s*(import|from)\s+[A-Za-z_]\w*/.test(line)) py += 1;
-    if (/^\s*(function\b|const\s|let\s|var\s)/.test(line)) js += 2;
-    if (/=>/.test(line)) js += 1;
-    if (/^\s*(public|private|protected|static|final|void|return)\b/.test(line))
-      js += 1;
-    if (/;\s*$/.test(line) && line.trim().length > 0) js += 1;
-    if (/\bself\./.test(line) || /^\s*(elif|except|yield)\b/.test(line))
-      py += 1;
-    if (/\bconsole\.log\b|\brequire\s*\(|module\.exports|\bawait\s/.test(line))
-      js += 1;
-  }
-  const MARGIN = 1.5;
-  if (py >= 3 && py > js * MARGIN) return "python";
-  if (js >= 4 && js > py * MARGIN) return "js";
-  return null;
-}
-function finalizeTrimmed(original, emitted) {
-  if (emitted.length >= original.split(/\r?\n/).length) return null;
-  const out = emitted.join("\n") + (original.endsWith("\n") ? "\n" : "");
-  return out.length < original.length * CODE_KEEP_RATIO ? out : null;
-}
-function trimPython(text) {
-  const lines = text.split(/\r?\n/);
-  const emitted = [];
-  let pending = 0;
-  const flush = () => {
-    if (pending > 0) {
-      emitted.push(
-        `# [acp-crush: elided ${pending} line${pending === 1 ? "" : "s"}]`
-      );
-      pending = 0;
-    }
-  };
-  let state = "code";
-  let quote = "";
-  let isDocstring = false;
-  let blankRun = 0;
-  let atModuleStart = true;
-  let pendingDefClass = false;
-  let docstringSlot = false;
-  const classifySig = (codePart) => {
-    const t = codePart.trim();
-    if (/^(async\s+)?(def|class)\b/.test(t)) pendingDefClass = true;
-    if (t.endsWith(":")) {
-      docstringSlot = pendingDefClass;
-      pendingDefClass = false;
-    } else if (t.length > 0 && !t.startsWith("@")) {
-      docstringSlot = false;
-    }
-    atModuleStart = false;
-  };
-  for (let li = 0; li < lines.length; li++) {
-    const line = lines[li];
-    if (state === "triple") {
-      const close = findTripleClose(line, quote);
-      if (close === -1) {
-        if (isDocstring) pending++;
-        else emitted.push(line);
-        continue;
-      }
-      state = "code";
-      const rest = line.slice(close + 3).trim();
-      if (rest.length > 0) {
-        flush();
-        emitted.push(line);
-        classifySig(rest);
-      } else {
-        if (isDocstring) pending++;
-        else emitted.push(line);
-      }
-      isDocstring = false;
-      docstringSlot = false;
-      pendingDefClass = false;
-      atModuleStart = false;
-      blankRun = 0;
-      continue;
-    }
-    if (line.trim().length === 0) {
-      blankRun++;
-      if (blankRun >= 3) {
-        flush();
-        emitted.push("");
-        blankRun = 1;
-      }
-      continue;
-    }
-    if (li === 0 && line.startsWith("#!")) {
-      flush();
-      emitted.push(line);
-      blankRun = 0;
-      continue;
-    }
-    const m = line.match(/^\s*("""|''')/);
-    if (m) {
-      flush();
-      const q = m[1];
-      const opensHere = line.indexOf(q);
-      const closeOnSameLine = findTripleClose(line.slice(opensHere + 3), q);
-      if (closeOnSameLine !== -1) {
-        const restAfter = line.slice(opensHere + 3 + closeOnSameLine + 3).trim();
-        if (restAfter.length > 0) {
-          emitted.push(line);
-          classifySig(restAfter);
-        } else if (atModuleStart || docstringSlot) {
-          pending++;
-          atModuleStart = false;
-          docstringSlot = false;
-          pendingDefClass = false;
-        } else {
-          emitted.push(line);
-        }
-        blankRun = 0;
-        continue;
-      }
-      state = "triple";
-      quote = q;
-      isDocstring = atModuleStart || docstringSlot;
-      atModuleStart = false;
-      docstringSlot = false;
-      if (!isDocstring) emitted.push(line);
-      blankRun = 0;
-      continue;
-    }
-    const probe = findCommentOrTriple(line);
-    if (probe.kind === "comment-full") {
-      pending++;
-      continue;
-    }
-    if (probe.kind === "triple-mid") {
-      flush();
-      state = "triple";
-      quote = probe.quote;
-      isDocstring = false;
-      emitted.push(line);
-      classifySig(line.slice(0, probe.idx));
-      blankRun = 0;
-      continue;
-    }
-    flush();
-    emitted.push(line);
-    classifySig(line);
-    blankRun = 0;
-  }
-  if (state === "triple") return null;
-  flush();
-  return finalizeTrimmed(text, emitted);
-}
-function findTripleClose(line, quote) {
-  let i = 0;
-  while (i < line.length) {
-    if (line[i] === "\\") {
-      i += 2;
-      continue;
-    }
-    if (line.startsWith(quote, i)) return i;
-    i++;
-  }
-  return -1;
-}
-function findCommentOrTriple(line) {
-  let i = 0;
-  let inStr = null;
-  while (i < line.length) {
-    const c = line[i];
-    if (inStr) {
-      if (c === "\\") i += 2;
-      else if (c === inStr) inStr = null;
-      else i++;
-      continue;
-    }
-    if (c === "'" || c === '"') {
-      inStr = c;
-      i++;
-      continue;
-    }
-    if (c === "#") {
-      return {
-        kind: line.slice(0, i).trim().length === 0 ? "comment-full" : "none",
-        idx: i,
-        quote: ""
-      };
-    }
-    if (line.startsWith('"""', i) || line.startsWith("'''", i)) {
-      return { kind: "triple-mid", idx: i, quote: line.slice(i, i + 3) };
-    }
-    i++;
-  }
-  return { kind: "none", idx: -1, quote: "" };
-}
-function scanTemplateRest(line, from, st) {
-  let m = st.mode;
-  let q = st.quote;
-  let d = st.depth;
-  let i = from;
-  while (i < line.length) {
-    const c = line[i];
-    if (m === "str") {
-      if (c === "\\") i += 2;
-      else if (c === q) m = "expr";
-      else i++;
-      continue;
-    }
-    if (m === "expr") {
-      if (c === "'" || c === '"') {
-        q = c;
-        m = "str";
-        i++;
-        continue;
-      }
-      if (c === "`")
-        return {
-          mode: m,
-          quote: q,
-          depth: d,
-          closed: false,
-          bail: true,
-          consumed: 0
-        };
-      if (c === "{") d++;
-      else if (c === "}") {
-        d--;
-        if (d === 0) m = "tpl";
-      }
-      i++;
-      continue;
-    }
-    if (c === "\\") {
-      i += 2;
-      continue;
-    }
-    if (c === "`")
-      return {
-        mode: "tpl",
-        quote: "",
-        depth: 0,
-        closed: true,
-        bail: false,
-        consumed: i - from + 1
-      };
-    if (c === "$" && line[i + 1] === "{") {
-      m = "expr";
-      d = 1;
-      i += 2;
-      continue;
-    }
-    i++;
-  }
-  return {
-    mode: m,
-    quote: q,
-    depth: d,
-    closed: false,
-    bail: false,
-    consumed: 0
-  };
-}
-function regexAllowedAfter(prev) {
-  if (prev === null) return true;
-  if (/[A-Za-z0-9_]/.test(prev)) return false;
-  return !".'\"`) ]".includes(prev);
-}
-function prevSigChar(line, i) {
-  for (let j = i - 1; j >= 0; j--) {
-    const c = line[j];
-    if (c === " " || c === "	") continue;
-    return c;
-  }
-  return null;
-}
-function scanRegexLiteral(line, i) {
-  let j = i + 1;
-  let inClass = false;
-  while (j < line.length) {
-    const c = line[j];
-    if (c === "\\") {
-      j += 2;
-      continue;
-    }
-    if (inClass) {
-      if (c === "]") inClass = false;
-    } else if (c === "[") {
-      inClass = true;
-    } else if (c === "/") {
-      let f = j + 1;
-      while (f < line.length && /[a-z]/i.test(line[f])) f++;
-      return f;
-    }
-    j++;
-  }
-  return null;
-}
-function scanJsCodeLine(line) {
-  let i = 0;
-  let inStr = null;
-  while (i < line.length) {
-    const c = line[i];
-    if (inStr) {
-      if (c === "\\") i += 2;
-      else if (c === inStr) inStr = null;
-      else i++;
-      continue;
-    }
-    if (c === "'" || c === '"') {
-      inStr = c;
-      i++;
-      continue;
-    }
-    if (c === "`") {
-      const r = scanTemplateRest(line, i, { mode: "tpl", quote: "", depth: 0 });
-      if (r.bail) return { kind: "code", bail: true };
-      if (!r.closed)
-        return {
-          kind: "template-open",
-          tmpl: { mode: r.mode, quote: r.quote, depth: r.depth }
-        };
-      i += r.consumed;
-      continue;
-    }
-    if (c === "/") {
-      const nxt = line[i + 1];
-      if (nxt === "/") {
-        return {
-          kind: line.slice(0, i).trim().length === 0 ? "comment-full" : "code"
-        };
-      }
-      if (nxt !== "*") {
-        if (regexAllowedAfter(prevSigChar(line, i))) {
-          const end = scanRegexLiteral(line, i);
-          if (end !== null) {
-            i = end;
-            continue;
-          }
-        }
-        i++;
-        continue;
-      }
-      const close = line.indexOf("*/", i + 2);
-      const before = line.slice(0, i).trim().length > 0;
-      if (close === -1)
-        return { kind: before ? "block-open-mid" : "block-open-only" };
-      const rest = line.slice(close + 2).trim();
-      if (rest.length === 0) return { kind: before ? "code" : "comment-full" };
-      i = close + 2;
-      continue;
-    }
-    i++;
-  }
-  return { kind: "code" };
-}
-function trimJsTs(text) {
-  const lines = text.split(/\r?\n/);
-  const emitted = [];
-  let pending = 0;
-  const flush = () => {
-    if (pending > 0) {
-      emitted.push(
-        `// [acp-crush: elided ${pending} line${pending === 1 ? "" : "s"}]`
-      );
-      pending = 0;
-    }
-  };
-  let state = "code";
-  let tmpl = { mode: "tpl", quote: "", depth: 0 };
-  let blankRun = 0;
-  for (const line of lines) {
-    if (state === "block") {
-      const close = line.indexOf("*/");
-      if (close === -1) {
-        pending++;
-        continue;
-      }
-      state = "code";
-      if (line.slice(close + 2).trim().length === 0) pending++;
-      else {
-        flush();
-        emitted.push(line);
-      }
-      blankRun = 0;
-      continue;
-    }
-    if (state === "template") {
-      const r = scanTemplateRest(line, 0, tmpl);
-      if (r.bail) return null;
-      tmpl = { mode: r.mode, quote: r.quote, depth: r.depth };
-      if (r.closed) state = "code";
-      emitted.push(line);
-      blankRun = 0;
-      continue;
-    }
-    if (line.trim().length === 0) {
-      blankRun++;
-      if (blankRun >= 3) {
-        flush();
-        emitted.push("");
-        blankRun = 1;
-      }
-      continue;
-    }
-    const scan = scanJsCodeLine(line);
-    if (scan.bail) return null;
-    if (scan.kind === "comment-full") {
-      pending++;
-      continue;
-    }
-    if (scan.kind === "block-open-only") {
-      pending++;
-      state = "block";
-      continue;
-    }
-    if (scan.kind === "block-open-mid") {
-      flush();
-      state = "block";
-      emitted.push(line);
-      blankRun = 0;
-      continue;
-    }
-    if (scan.kind === "template-open") {
-      flush();
-      state = "template";
-      tmpl = scan.tmpl ?? { mode: "tpl", quote: "", depth: 0 };
-      emitted.push(line);
-      blankRun = 0;
-      continue;
-    }
-    flush();
-    emitted.push(line);
-    blankRun = 0;
-  }
-  if (state !== "code") return null;
-  flush();
-  return finalizeTrimmed(text, emitted);
-}
-function crushCode(text) {
-  const lang = detectLanguage(text);
-  if (lang === null) return null;
-  if (lang === "python") return trimPython(text);
-  return trimJsTs(text);
-}
-var LOG_MIN_LINES = 50;
-var LOG_MAX_TOTAL_LINES = 100;
-var LOG_MAX_ERRORS = 20;
-var LOG_ERROR_CONTEXT = 3;
-var LOG_MAX_WARNINGS = 5;
-var LOG_MAX_STACK_TRACES = 3;
-var LOG_STACK_MAX_LINES = 20;
-var LOG_TRACE_HEAD_FRAMES = 3;
-var LOG_TRACE_APP_FRAMES = 5;
-var LOG_CLASSIFIED_GATE = 5;
-var LOG_SUMMARY_GATE = 3;
-var LEVEL_PATTERNS = [
-  ["error", /\b(ERROR|FATAL|CRITICAL)\b/i],
-  ["fail", /\b(FAIL|FAILED)\b/i],
-  ["warn", /\b(WARN|WARNING)\b/i],
-  ["info", /\bINFO\b/i],
-  ["debug", /\bDEBUG\b/i],
-  ["trace", /\bTRACE\b/i]
-];
-function classifyLevel(line) {
-  for (const [level, re] of LEVEL_PATTERNS) {
-    if (re.test(line)) return level;
-  }
-  return "unknown";
-}
-function isLogSummaryLine(line) {
-  if (line.startsWith("===") || line.startsWith("---")) return true;
-  let d = 0;
-  while (d < line.length && line.charCodeAt(d) >= 48 && line.charCodeAt(d) <= 57)
-    d++;
-  if (d > 0 && line[d] === " ") {
-    const rest = line.slice(d + 1);
-    if (rest.startsWith("passed") || rest.startsWith("failed") || rest.startsWith("skipped") || rest.startsWith("error") || rest.startsWith("warning"))
-      return true;
-  }
-  for (const prefix of [
-    "Test ",
-    "Tests ",
-    "Tests:",
-    "Test:",
-    "Suite ",
-    "Suites ",
-    "Suites:",
-    "Suite:"
-  ]) {
-    if (line.startsWith(prefix)) {
-      const m = line.slice(prefix.length).match(/\S/);
-      if (m !== null && m[0].charCodeAt(0) >= 48 && m[0].charCodeAt(0) <= 57)
-        return true;
-    }
-  }
-  if (line.startsWith("TOTAL") || line.startsWith("Total") || line.startsWith("Summary"))
-    return true;
-  for (const prefix of ["Build", "Compile", "Test"]) {
-    if (line.startsWith(prefix) && (line.includes("succeeded") || line.includes("failed") || line.includes("complete")))
-      return true;
-  }
-  return false;
-}
-function isDigitChar(c) {
-  return c >= "0" && c <= "9";
-}
-function isAsciiAlnum(c) {
-  const n = c.charCodeAt(0);
-  return n >= 97 && n <= 122 || n >= 65 && n <= 90 || n >= 48 && n <= 57;
-}
-function hasLineColSuffix(s) {
-  for (let i = 0; i + 1 < s.length; i++) {
-    if (s[i] === ":" && isDigitChar(s[i + 1])) {
-      let j = i + 1;
-      while (j < s.length && isDigitChar(s[j])) j++;
-      if (j + 1 < s.length && s[j] === ":" && isDigitChar(s[j + 1]))
-        return true;
-    }
-  }
-  return false;
-}
-function isPythonFileFrame(s) {
-  return s.startsWith('File "') && s.includes('", line ') && s.length > 0 && isDigitChar(s[s.length - 1]);
-}
-function isJsAtFrame(s) {
-  return s.startsWith("at ") && s.includes("(") && s.includes(")") && hasLineColSuffix(s);
-}
-function isJavaAtFrame(s) {
-  if (!s.startsWith("at ") || !s.includes("(")) return false;
-  const open = s.indexOf("(");
-  const body = s.slice(3, open);
-  if (body.length === 0) return false;
-  for (const c of body) {
-    if (!(isAsciiAlnum(c) || c === "." || c === "_" || c === "$" || c === "/"))
-      return false;
-  }
-  return true;
-}
-function isRustPanicOpener(s) {
-  return s.startsWith("thread '") && s.includes("panicked at");
-}
-function isGoroutineHeader(line) {
-  if (!line.startsWith("goroutine ")) return false;
-  const rest = line.slice(10);
-  let d = 0;
-  while (d < rest.length && isDigitChar(rest[d])) d++;
-  return d > 0 && rest.slice(d).startsWith(" [");
-}
-function isGoPanicOpener(line) {
-  return line.startsWith("panic: ") || line.startsWith("fatal error: ") || isGoroutineHeader(line);
-}
-function isGoFileFrame(line) {
-  return line.startsWith("	") && line.includes(".go:") && line.includes(" +0x");
-}
-function isGoCallFrame(line) {
-  if (line.startsWith("created by ")) return true;
-  if (line.startsWith(" ") || line.startsWith("	") || !line.endsWith(")"))
-    return false;
-  const open = line.indexOf("(");
-  if (open === -1) return false;
-  const symbol = line.slice(0, open);
-  if (symbol.length === 0 || !symbol.includes(".")) return false;
-  for (const c of symbol) {
-    if (!(isAsciiAlnum(c) || c === "." || c === "_" || c === "/" || c === "*"))
-      return false;
-  }
-  return true;
-}
-function isDotnetFrame(s) {
-  return s.startsWith("at ") && s.includes(") in ") && s.includes(":line ");
-}
-function isDotnetExceptionHead(trimmed) {
-  const colon = trimmed.indexOf(":");
-  if (colon === -1) return false;
-  const head = trimmed.slice(0, colon);
-  if (!head.endsWith("Exception") || !head.includes(".")) return false;
-  for (const c of head) {
-    if (!(isAsciiAlnum(c) || c === "." || c === "_" || c === "`" || c === "+"))
-      return false;
-  }
-  return true;
-}
-function isRustBacktraceFrame(s) {
-  const t = s.trimStart();
-  let i = 0;
-  while (i < t.length && isDigitChar(t[i])) i++;
-  if (i === 0 || t[i] !== ":") return false;
-  i++;
-  while (i < t.length && t[i] === " ") i++;
-  const rest = t.slice(i);
-  if (!rest.startsWith("0x")) return false;
-  let h = 0;
-  for (const c of rest.slice(2)) {
-    if (c >= "0" && c <= "9" || c >= "a" && c <= "f" || c >= "A" && c <= "F")
-      h++;
-    else break;
-  }
-  return h > 0;
-}
-function isJavaMoreSummary(trimmed) {
-  if (!trimmed.startsWith("... ")) return false;
-  const rest = trimmed.slice(4);
-  let d = 0;
-  while (d < rest.length && isDigitChar(rest[d])) d++;
-  return d > 0 && rest.slice(d).trim() === "more";
-}
-function traceFlavorFor(line) {
-  const t = line.trimStart();
-  if (t.startsWith("Traceback (most recent call last)") || isPythonFileFrame(t))
-    return "py";
-  if (t.startsWith("Unhandled exception.") || isDotnetFrame(t)) return "dotnet";
-  if (isJsAtFrame(t)) return "js";
-  if (isJavaAtFrame(t)) return "java";
-  if (t.startsWith("--> ") && hasLineColSuffix(t)) return "rust-error";
-  if (isRustPanicOpener(t) || t.startsWith("stack backtrace:") || isRustBacktraceFrame(line))
-    return "rust-backtrace";
-  if (isGoPanicOpener(line)) return "go-panic";
-  return null;
-}
-function traceTerminates(flavor, line, linesSoFar) {
-  const t = line.trimStart();
-  switch (flavor) {
-    case "py": {
-      const indentedOrBlank = line.startsWith(" ") || line.startsWith("	") || line.length === 0;
-      const continuation = t.startsWith("Traceback") || t.startsWith("File ") || t.startsWith("During handling") || t.startsWith("The above exception");
-      if (indentedOrBlank || continuation) return false;
-      return !(t.length > 0 && t[0] >= "A" && t[0] <= "Z");
-    }
-    case "js":
-      return !t.startsWith("at ") && line.length !== 0;
-    case "java": {
-      const chain = t.startsWith("Caused by:") || t.startsWith("Suppressed:") || isJavaMoreSummary(t);
-      return !t.startsWith("at ") && !chain && line.length !== 0;
-    }
-    case "dotnet": {
-      if (line.length === 0) return false;
-      const continues = t.startsWith("at ") || t.startsWith("--->") || t.startsWith("--- End of") || isDotnetExceptionHead(t);
-      return !continues;
-    }
-    case "rust-error":
-      return !t.startsWith("--> ") && line.length !== 0;
-    case "rust-backtrace": {
-      if (line.length === 0 || linesSoFar === 1) return false;
-      const isFrame = t.length > 0 && isDigitChar(t[0]);
-      const continuation = line.startsWith(" ") || line.startsWith("	") || t.startsWith("stack backtrace:") || t.startsWith("note: run with");
-      return !isFrame && !continuation;
-    }
-    case "go-panic": {
-      if (line.length === 0) return false;
-      const continues = line.startsWith("	") || isGoroutineHeader(line) || isGoCallFrame(line) || line.startsWith("panic: ") || line.startsWith("fatal error: ") || line.startsWith("[signal ");
-      return !continues;
-    }
-  }
-}
-function scoreLogLine(l) {
-  const base = l.level === "error" || l.level === "fail" ? 1 : l.level === "warn" ? 0.5 : l.level === "info" || l.level === "unknown" ? 0.1 : l.level === "debug" ? 0.05 : 0.02;
-  return Math.min(base + (l.isStack ? 0.3 : 0) + (l.isSummary ? 0.4 : 0), 1);
-}
-function parseLogLines(lines) {
-  const out = new Array(lines.length);
-  let active = null;
-  let traceLines = 0;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const entry = {
-      i,
-      content: line,
-      level: classifyLevel(line),
-      isStack: false,
-      isSummary: isLogSummaryLine(line),
-      score: 0
-    };
-    if (active !== null) {
-      const flavor = active;
-      if (traceLines >= LOG_STACK_MAX_LINES || traceTerminates(flavor, line, traceLines)) {
-        const capHit = traceLines >= LOG_STACK_MAX_LINES;
-        active = null;
-        traceLines = 0;
-        const nf = traceFlavorFor(line);
-        if (nf !== null) {
-          active = nf;
-          traceLines = 1;
-          entry.isStack = true;
-        } else if (capHit && !traceTerminates(flavor, line, 2)) {
-          active = flavor;
-          traceLines = 1;
-          entry.isStack = true;
-        }
-      } else {
-        entry.isStack = true;
-        traceLines++;
-      }
-    } else {
-      const f = traceFlavorFor(line);
-      if (f !== null) {
-        active = f;
-        traceLines = 1;
-        entry.isStack = true;
-      }
-    }
-    entry.score = scoreLogLine(entry);
-    out[i] = entry;
-  }
-  return out;
-}
-function selectWithFirstLast(arr, maxCount) {
-  if (arr.length <= maxCount) return arr.slice();
-  const out = [];
-  const seen = /* @__PURE__ */ new Set();
-  const push = (l) => {
-    if (seen.add(l.i)) out.push(l);
-  };
-  push(arr[0]);
-  push(arr[arr.length - 1]);
-  if (out.length < maxCount) {
-    const byScore = arr.slice().sort((a, b) => b.score - a.score || a.i - b.i);
-    for (const l of byScore) {
-      if (!seen.has(l.i)) {
-        push(l);
-        if (out.length >= maxCount) break;
-      }
-    }
-  }
-  return out;
-}
-function normalizeForDedupe(content) {
-  let splitAt = content.length;
-  for (let i = 0; i < content.length; i++) {
-    if (content[i] === ":" || content[i] === "=") {
-      splitAt = i;
-      break;
-    }
-  }
-  const suffix = content.slice(splitAt).replace(/\d+/g, "N").replace(/0x[0-9a-fA-F]+/g, "ADDR").replace(/\/[\w/]+\//g, "/PATH/");
-  return content.slice(0, splitAt) + suffix;
-}
-var RUNTIME_FRAME_PREFIXES = [
-  "at java.",
-  "at jdk.",
-  "at sun.",
-  "at javax.",
-  "at scala.",
-  "at System.",
-  "at Microsoft.",
-  "runtime.",
-  "created by runtime."
-];
-var RUNTIME_FRAME_MARKERS = [
-  "site-packages/",
-  "/usr/lib/python",
-  "lib/python3.",
-  "node:internal/",
-  "node_modules/",
-  "(internal/",
-  "core::",
-  "std::",
-  "alloc::",
-  "rust_begin_unwind",
-  "__rust_",
-  "/rustc/",
-  "/usr/local/go/src/",
-  "/libexec/src/runtime/"
-];
-function isFrameLine(content) {
-  const t = content.trimStart();
-  return t.startsWith("at ") || t.startsWith('File "') && t.includes('", line ') || isRustBacktraceFrame(content) || isGoFileFrame(content) || isGoCallFrame(content);
-}
-function isChainHeadLine(content) {
-  const t = content.trimStart();
-  return t.startsWith("Caused by:") || t.startsWith("Suppressed:") || t.startsWith("... ") || t.startsWith("--->") || t.startsWith("--- End of") || t.startsWith("During handling") || t.startsWith("The above exception");
-}
-function isRuntimeFrame(content) {
-  const t = content.trimStart();
-  return RUNTIME_FRAME_PREFIXES.some((p) => t.startsWith(p)) || RUNTIME_FRAME_MARKERS.some((m) => content.includes(m));
-}
-function collapseTraceFrames(stack, headFrames, appFrames) {
-  const kept = [];
-  const dropped = /* @__PURE__ */ new Set();
-  let framesSeen = 0;
-  let appKept = 0;
-  let runStart = -1;
-  let runLen = 0;
-  let prevDropped = false;
-  const flushRun = () => {
-    if (runStart !== -1) {
-      kept.push({
-        i: runStart,
-        content: `      [... ${runLen} frames collapsed]`,
-        level: "unknown",
-        isStack: true,
-        isSummary: false,
-        score: 0.8
-      });
-      runStart = -1;
-      runLen = 0;
-    }
-  };
-  for (const line of stack) {
-    if (isFrameLine(line.content) && !isChainHeadLine(line.content)) {
-      framesSeen++;
-      const runtime = isRuntimeFrame(line.content);
-      const keep = framesSeen <= headFrames || !runtime && appKept < appFrames;
-      if (keep) {
-        if (!runtime) appKept++;
-        flushRun();
-        kept.push(line);
-        prevDropped = false;
-      } else {
-        if (runStart === -1) runStart = line.i;
-        runLen++;
-        dropped.add(line.i);
-        prevDropped = true;
-      }
-    } else if (prevDropped && (line.content.startsWith(" ") || line.content.startsWith("	")) && !isChainHeadLine(line.content)) {
-      runLen++;
-      dropped.add(line.i);
-    } else {
-      flushRun();
-      kept.push(line);
-      prevDropped = false;
-    }
-  }
-  flushRun();
-  return { kept, dropped };
-}
-function selectLogLines(all) {
-  const errors = [];
-  const fails = [];
-  const warnings = [];
-  const summaries = [];
-  const stacks = [];
-  let current = [];
-  for (const l of all) {
-    if (l.level === "error") errors.push(l);
-    else if (l.level === "fail") fails.push(l);
-    else if (l.level === "warn") warnings.push(l);
-    if (l.isStack) current.push(l);
-    else if (current.length > 0) {
-      stacks.push(current);
-      current = [];
-    }
-    if (l.isSummary) summaries.push(l);
-  }
-  if (current.length > 0) stacks.push(current);
-  const selected = /* @__PURE__ */ new Map();
-  for (const l of selectWithFirstLast(errors, LOG_MAX_ERRORS))
-    selected.set(l.i, l);
-  for (const l of selectWithFirstLast(fails, LOG_MAX_ERRORS))
-    selected.set(l.i, l);
-  const seenWarn = /* @__PURE__ */ new Set();
-  const dedupedWarnings = [];
-  for (const w of warnings) {
-    const key = normalizeForDedupe(w.content);
-    if (!seenWarn.has(key)) {
-      seenWarn.add(key);
-      dedupedWarnings.push(w);
-    }
-  }
-  for (const w of dedupedWarnings.slice(0, LOG_MAX_WARNINGS))
-    selected.set(w.i, w);
-  for (const stack of stacks.slice(0, LOG_MAX_STACK_TRACES)) {
-    if (stack.length > LOG_STACK_MAX_LINES) {
-      const collapsed = collapseTraceFrames(
-        stack,
-        LOG_TRACE_HEAD_FRAMES,
-        LOG_TRACE_APP_FRAMES
-      );
-      for (const i of collapsed.dropped) selected.delete(i);
-      for (const l of collapsed.kept.slice(0, LOG_STACK_MAX_LINES))
-        selected.set(l.i, l);
-    } else {
-      for (const l of stack) selected.set(l.i, l);
-    }
-  }
-  for (const s of summaries) selected.set(s.i, s);
-  for (const idx of Array.from(selected.keys())) {
-    const lo = Math.max(0, idx - LOG_ERROR_CONTEXT);
-    const hi = Math.min(all.length, idx + LOG_ERROR_CONTEXT + 1);
-    for (let i = lo; i < hi; i++) {
-      if (i !== idx && !selected.has(i)) selected.set(i, all[i]);
-    }
-  }
-  let ordered = Array.from(selected.values());
-  if (ordered.length > LOG_MAX_TOTAL_LINES) {
-    ordered.sort((a, b) => b.score - a.score || a.i - b.i);
-    ordered = ordered.slice(0, LOG_MAX_TOTAL_LINES);
-    ordered.sort((a, b) => a.i - b.i);
-  }
-  return ordered;
-}
-function formatLogOutput(selected, all) {
-  const count = (lv) => all.reduce((n, l) => l.level === lv ? n + 1 : n, 0);
-  const output = selected.map((l) => l.content);
-  const omitted = all.length - selected.length;
-  if (omitted > 0) {
-    const parts = [];
-    const e = count("error");
-    const f = count("fail");
-    const w = count("warn");
-    const inf = count("info");
-    if (e > 0) parts.push(`${e} ERROR`);
-    if (f > 0) parts.push(`${f} FAIL`);
-    if (w > 0) parts.push(`${w} WARN`);
-    if (inf > 0) parts.push(`${inf} INFO`);
-    if (parts.length > 0)
-      output.push(`[${omitted} lines omitted: ${parts.join(", ")}]`);
-  }
-  return output.join("\n");
-}
-var LOG_FORMAT_TABLE = [
-  [
-    "pytest",
-    [
-      "=== FAILURES",
-      "=== ERRORS",
-      "=== test session",
-      "=== short test summary",
-      "PASSED [",
-      "FAILED [",
-      "ERROR [",
-      "SKIPPED [",
-      "collected "
-    ]
-  ],
-  ["npm", ["npm ERR!", "npm WARN", "npm info", "npm http"]],
-  ["cargo", ["Compiling ", "Finished ", "Running ", "warning: ", "error[E"]],
-  ["jest", ["PASS ", "FAIL ", "Test Suites:"]],
-  ["make", ["make[", "make:", "gcc ", "g++ ", "clang "]]
-];
-function detectLogFormat(lines) {
-  const sample = lines.slice(0, 100);
-  let best = "generic";
-  let bestScore = 0;
-  for (const [name, pats] of LOG_FORMAT_TABLE) {
-    let score = 0;
-    for (const line of sample) {
-      if (pats.some((p) => line.includes(p))) score++;
-    }
-    if (score > bestScore) {
-      bestScore = score;
-      best = name;
-    }
-  }
-  return best;
-}
-function crushLog(text) {
-  const lines = text.split(/\r?\n/);
-  if (lines.length < LOG_MIN_LINES) return null;
-  let classified = 0;
-  let summaries = 0;
-  let traces = 0;
-  for (const line of lines) {
-    const lv = classifyLevel(line);
-    if (lv !== "unknown") classified++;
-    if (isLogSummaryLine(line)) summaries++;
-    if (traceFlavorFor(line) !== null) traces++;
-  }
-  if (!(classified >= LOG_CLASSIFIED_GATE || traces >= 1 || summaries >= LOG_SUMMARY_GATE || detectLogFormat(lines) !== "generic"))
-    return null;
-  const parsed = parseLogLines(lines);
-  const selected = selectLogLines(parsed);
-  if (selected.length >= lines.length) return null;
-  const out = formatLogOutput(selected, parsed);
-  if (out.length >= text.length) return null;
-  return out;
-}
-function errorLinesSurvive(input, output) {
-  const kept = new Set(
-    output.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 0)
-  );
-  for (const line of input.split(/\r?\n/)) {
-    const level = classifyLevel(line);
-    if (level !== "error" && level !== "fail") continue;
-    const t = line.trim();
-    if (t.length > 0 && !kept.has(t)) return false;
-  }
-  return true;
-}
-var jsonFoldPlugin = {
-  id: "json-fold",
-  kinds: ["json"],
-  run(text) {
-    const out = crushJson(text);
-    return out ? { text: out, lossy: false } : null;
-  }
-};
-var codeTrimPlugin = {
-  id: "code-trim",
-  kinds: ["code"],
-  run(text) {
-    const out = crushCode(text);
-    return out ? { text: out, lossy: true } : null;
-  }
-};
-var logSelectPlugin = {
-  id: "log-select",
-  kinds: ["log"],
-  run(text) {
-    const out = crushLog(text);
-    return out ? { text: out, lossy: true } : null;
-  }
-};
-var builtInPlugins = [
-  jsonFoldPlugin,
-  codeTrimPlugin,
-  logSelectPlugin
-];
-var crushRegistry = /* @__PURE__ */ new Map();
-for (const p of builtInPlugins) crushRegistry.set(p.id, p);
-function registeredPlugins() {
-  return Array.from(crushRegistry.values());
-}
-function resolveCrushConfig(config) {
-  return { ...DEFAULT_CRUSH_CONFIG, ...config.crush ?? {} };
-}
-function effectivePlugins(crush, meta) {
-  const toolName = meta.toolName;
-  return registeredPlugins().filter((p) => {
-    const ov = crush.strategies?.[p.id];
-    if (ov?.enabled === false) return false;
-    if (toolName && ov?.excludeTools?.some((pat) => matchToolPattern(toolName, pat)))
-      return false;
-    return true;
-  });
-}
-function evaluateToolResult(input) {
-  const { absorb, crush, tokenCount, modelContextLimit, meta = {} } = input;
-  const countTokens = input.countTokens ?? defaultCountTokens;
-  const text = input.text;
-  const rawTokens = countTokens(text);
-  if (absorb.contextThresholdPct > 0 && modelContextLimit > 0 && tokenCount < absorb.contextThresholdPct * modelContextLimit) {
-    return { kind: "skip", text, rawTokens };
-  }
-  if (rawTokens < absorb.minToolTokens) {
-    return { kind: "skip", text, rawTokens };
-  }
-  const out = crushText(text, {
-    minReduction: crush.minReduction,
-    countTokens,
-    meta,
-    plugins: effectivePlugins(crush, meta)
-  });
-  if (!out) return { kind: "distill", text, rawTokens };
-  const newTokens = countTokens(out.text);
-  return {
-    kind: newTokens < absorb.minToolTokens ? "crushed" : "distill",
-    text: out.text,
-    rawTokens,
-    newTokens,
-    reduction: (rawTokens - newTokens) / rawTokens,
-    strategy: out.strategy,
-    lossy: out.lossy
-  };
-}
-function applyCrushToMessages(messages, config, tokenCount, countTokens) {
-  const absorb = resolveAbsorbConfig(config);
-  const crush = resolveCrushConfig(config);
-  const protectedCallIds = collectProtectedToolCallIds(messages, config);
-  let crushedCount = 0;
-  let distilledCount = 0;
-  let changed = false;
-  const out = [];
-  for (const msg of messages) {
-    if (!isAbsorbCandidate(msg, config, void 0, protectedCallIds)) {
-      out.push(msg);
-      continue;
-    }
-    const text = msg.text ?? "";
-    const markerAt = text.indexOf(ABSORB_PROMPT_MARKER);
-    const payload = markerAt >= 0 ? text.slice(0, markerAt) : text;
-    const ev = evaluateToolResult({
-      text: payload,
-      absorb,
-      crush,
-      tokenCount,
-      modelContextLimit: config.modelContextLimit,
-      meta: { toolName: msg.toolName },
-      countTokens
-    });
-    if (ev.kind === "skip") {
-      out.push(msg);
-      continue;
-    }
-    changed = true;
-    if (ev.kind === "crushed") crushedCount++;
-    else distilledCount++;
-    out.push({ ...msg, text: ev.text });
-  }
-  return { messages: changed ? out : messages, crushedCount, distilledCount };
-}
 var preTransformSnapshotNode = {
   name: "pre-transform-snapshot",
   run(io) {
@@ -4930,7 +3828,6 @@ function latchKeyEqual(a, b) {
 function viewLatchConfigDigest(ctx) {
   return JSON.stringify({
     absorb: resolveAbsorbConfig(ctx.config),
-    crush: resolveCrushConfig(ctx.config),
     // CCR rides the same boundary: a session that disarms CCR must never
     // keep projecting latched [acp-stored] placeholders — the retrieve
     // channel they advertise would be gone (dangling placeholder = silent
@@ -5146,8 +4043,8 @@ var LT = "<";
 var GT = ">";
 var TAG_OPEN = LT + "acp ";
 var TAG_CLOSE = LT + "/acp" + GT;
-function acpTag(ref, tokens, type, ts) {
-  return TAG_OPEN + 'tokens="' + formatTokens(tokens) + '" type="' + type + '"' + (typeof ts === "number" ? ' time="' + formatTagTime(ts) + '"' : "") + GT + ref + TAG_CLOSE;
+function acpTag(ref, tokens, type, ts, dir) {
+  return TAG_OPEN + 'dir="' + (dir ?? "req") + '" tokens="' + formatTokens(tokens) + '" type="' + type + '"' + (typeof ts === "number" ? ' time="' + formatTagTime(ts) + '"' : "") + GT + ref + TAG_CLOSE;
 }
 function renderMessage(message, map, countTokens, strategy, snapshot = null, deferred = null, timestamps = false) {
   const ref = refForRaw(map, message.id);
@@ -5155,6 +4052,9 @@ function renderMessage(message, map, countTokens, strategy, snapshot = null, def
   if (deferred?.has(ref)) return message;
   if (strategy === "none") return message;
   if (strategy === "text-only" && message.contentType !== "text") {
+    return message;
+  }
+  if (strategy === "text-plus-tool-result" && message.contentType !== "text" && message.contentType !== "tool-result") {
     return message;
   }
   const ownTagRe = new RegExp(
@@ -5375,6 +4275,50 @@ function adjustBoundariesForReasoningPairs(startIndex, endIndex, messages) {
     }
   }
   return { startIndex: newStartIndex, endIndex: newEndIndex };
+}
+var TURN_ANCHOR_MAX_TOKENS = 8e3;
+var EMPTY_CLASSIFICATION = {
+  anchors: /* @__PURE__ */ new Set(),
+  steers: /* @__PURE__ */ new Set()
+};
+function isInvisibleToTurns(msg, covered, config) {
+  if (msg.text?.startsWith(SUMMARY_HEADER)) return true;
+  if (msg.summaryOfBlockId !== void 0) return true;
+  if (covered.has(msg.id)) return true;
+  if (virtualToolPathOf(msg, config) !== void 0) return true;
+  return false;
+}
+function classifyTurnMessages(messages, covered, config, countTokens = defaultCountTokens) {
+  if (config.turnAligned !== true) return EMPTY_CLASSIFICATION;
+  const anchors = /* @__PURE__ */ new Set();
+  const steers = /* @__PURE__ */ new Set();
+  const n = messages.length;
+  const invisible = new Array(n);
+  const overCap = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const msg = messages[i];
+    invisible[i] = isInvisibleToTurns(msg, covered, config);
+    overCap[i] = msg.role === "user" && countMessageTokens(msg, countTokens) > TURN_ANCHOR_MAX_TOKENS;
+  }
+  for (let i = 0; i < n; i++) {
+    const msg = messages[i];
+    if (msg.role !== "user") continue;
+    if (invisible[i]) continue;
+    if (overCap[i]) continue;
+    let j = i - 1;
+    while (j >= 0 && invisible[j]) j--;
+    if (j < 0) {
+      anchors.add(msg.id);
+      continue;
+    }
+    const pred = messages[j];
+    if (pred.role === "user" || pred.contentType === "tool-call" || pred.contentType === "tool-result") {
+      steers.add(msg.id);
+    } else {
+      anchors.add(msg.id);
+    }
+  }
+  return { anchors, steers };
 }
 function buildToolPairExtremes(messages) {
   const extremes = /* @__PURE__ */ new Map();
@@ -5877,7 +4821,7 @@ function projectUnit(input) {
     };
   }
 }
-function buildProjectionShared(messages, state, config) {
+function buildProjectionShared(messages, state, config, countTokens = defaultCountTokens) {
   const liveCarrierIds = /* @__PURE__ */ new Set();
   for (const message of messages) {
     if (isLiveCheckpointCarrier(message, state)) liveCarrierIds.add(message.id);
@@ -5893,6 +4837,7 @@ function buildProjectionShared(messages, state, config) {
     }
   }
   const byId = buildIndexByMessageId(messages);
+  const covered = coveredMessageIds(state);
   return {
     byId,
     liveCarrierIds,
@@ -5902,9 +4847,14 @@ function buildProjectionShared(messages, state, config) {
     baseProtectedCallIds,
     pairByCallId: buildPairMap(messages),
     toolPairExtremes: buildToolPairExtremes(messages),
-    anchorMessage: lastUserAnchor(messages, coveredMessageIds(state), config),
+    anchorMessage: lastUserAnchor(messages, covered, config),
     integrityPre: buildIntegrityPre(messages),
-    blockSpans: buildBlockIndexSpans(state, byId)
+    blockSpans: buildBlockIndexSpans(state, byId),
+    // #8432: one classification per projection pass. Screen, report AND
+    // apply all build it here from the same real covered set + production
+    // estimator (#8434 Findings A/B); the ?? fallback in
+    // filterProtectedToolMessages is a defensive last resort only.
+    turnSteers: config.turnAligned === true ? classifyTurnMessages(messages, covered, config, countTokens).steers : void 0
   };
 }
 function buildBlockIndexSpans(state, byId) {
@@ -6085,6 +5035,12 @@ function filterProtectedToolMessages(directMessageIds, messages, config, shared)
       removedIds.add(id);
     }
   }
+  if (config.turnAligned === true) {
+    const steers = shared?.turnSteers ?? classifyTurnMessages(messages, /* @__PURE__ */ new Set(), config).steers;
+    for (const id of directMessageIds) {
+      if (steers.has(id)) removedIds.add(id);
+    }
+  }
   return directMessageIds.filter((id) => !removedIds.has(id));
 }
 function resolveTargetTier(state, nestedBlockIds, isBlockBoundary) {
@@ -6215,14 +5171,11 @@ function segmentGroups(items) {
   if (cur !== null) groups.push(cur);
   return groups;
 }
-function estimateTextTokens(text) {
-  return Math.ceil(text.length / 4);
-}
 function isSyntheticOrPruned(message, covered) {
   if (message.text?.startsWith(SUMMARY_HEADER)) return true;
   return covered.has(message.id);
 }
-function computeProtectedRefs(messages, state, config, countTokens = estimateTextTokens) {
+function computeProtectedRefs(messages, state, config, countTokens = defaultCountTokens) {
   const preserveN = config.preserveRecentMessages;
   const preserveTokens = config.preserveRecentTokens;
   const covered = coveredMessageIds(state);
@@ -6256,6 +5209,13 @@ function computeProtectedRefs(messages, state, config, countTokens = estimateTex
     const anchor = lastUserAnchor(messages, covered, config);
     if (anchor) {
       const ref = state.messageRefs.byRaw[anchor.id];
+      if (ref && ref !== "BLOCKED") result.add(ref);
+    }
+  }
+  if (config.turnAligned === true) {
+    const { anchors } = classifyTurnMessages(messages, covered, config, countTokens);
+    for (const id of anchors) {
+      const ref = state.messageRefs.byRaw[id];
       if (ref && ref !== "BLOCKED") result.add(ref);
     }
   }
@@ -6312,10 +5272,11 @@ function markNoMergeAcrossDeadHoles(ranges, deadRefNums) {
     }
   }
 }
-function buildCompressibleRanges(messages, state, config, protectedZoneRefs, countTokens = estimateTextTokens, integritySource) {
+function buildCompressibleRanges(messages, state, config, protectedZoneRefs, countTokens = defaultCountTokens, integritySource) {
   let compressibleMsgs = [];
   const protectedMsgs = [];
   const covered = coveredMessageIds(state);
+  const turnSteers = config.turnAligned === true ? classifyTurnMessages(messages, covered, config, countTokens).steers : void 0;
   const protectedCallIds = collectProtectedToolCallIds(messages, config);
   const failedCompressCallIds = collectFailedCompressCallIds(messages, config);
   const latest = collectLatestProtected(messages, config);
@@ -6374,6 +5335,18 @@ function buildCompressibleRanges(messages, state, config, protectedZoneRefs, cou
       skipSinceCompressible = true;
       skipSinceProtected = true;
       hardGapSinceCompressible = true;
+      continue;
+    }
+    if (turnSteers?.has(msg.id)) {
+      protectedMsgs.push({
+        ref,
+        gapBefore: skipSinceProtected,
+        tokens: countMessageTokens(msg, countTokens),
+        tools: ["user (mid-turn append)"],
+        index: msgIndex
+      });
+      skipSinceProtected = false;
+      skipSinceCompressible = true;
       continue;
     }
     const curRefNum = refNumber(ref);
@@ -6566,10 +5539,10 @@ function mergeRangesToThreshold(ranges, minChars) {
   }
   return result;
 }
-function screenRecommendedUnits(units, source, state, config, protectedRefs, warn = consoleWarnSink) {
+function screenRecommendedUnits(units, source, state, config, protectedRefs, warn = consoleWarnSink, countTokens = defaultCountTokens) {
   if (units.length === 0) return units;
   const coverage = collectCoverage(state);
-  const shared = buildProjectionShared(source, state, config);
+  const shared = buildProjectionShared(source, state, config, countTokens);
   return units.filter((unit) => {
     let projection;
     try {
@@ -6619,6 +5592,9 @@ function screenRecommendedUnits(units, source, state, config, protectedRefs, war
   });
 }
 var consoleWarnSink = (message) => console.warn(message);
+function createConsoleWarnSink() {
+  return (message) => console.warn(message);
+}
 var SCREEN_DROP_WARN_BUDGET = 40;
 var SCREEN_DROP_WARN_STRIDE = 100;
 var screenDropWarnCounts = /* @__PURE__ */ new WeakMap();
@@ -6728,7 +5704,7 @@ function applyRefolds(input) {
 }
 function createCore(ports = {}) {
   const countTokens = ports.countTokens ?? defaultCountTokens;
-  const warn = ports.warn ?? consoleWarnSink;
+  const warn = ports.warn ?? createConsoleWarnSink();
   const timestampsOn = ports.timestamps === true;
   function applyCompression(input) {
     const state = cloneState(input.state);
@@ -7195,16 +6171,56 @@ function createCore(ports = {}) {
     const nodes = buildNodes(strategy);
     const inboundIds = input.messages.map((m) => m.id);
     const result = runPipeline(nodes, initial, ctx);
-    let deadRefs = result.state.deadRefs;
+    const state = finalizePassState(result.state, inboundIds);
+    const ccrEffect = result.effects.ccr;
+    return {
+      messages: result.messages,
+      state,
+      nudge: result.effects.nudge,
+      terminalEscape: result.effects.terminalEscape,
+      truncationSkipped: result.effects.truncationSkipped,
+      contentStore: ccrEffect?.store ?? contentStore
+    };
+  }
+  function finalizePassState(passState, inboundIds) {
+    let deadRefs = passState.deadRefs;
     if (deadRefs && deadRefs.length > 0) {
       const inboundSet = new Set(inboundIds);
       const kept = deadRefs.filter((ref) => {
-        const rawId = result.state.messageRefs.byRef[ref];
+        const rawId = passState.messageRefs.byRef[ref];
         return !(rawId !== void 0 && inboundSet.has(rawId));
       });
       deadRefs = kept.length > 0 ? kept : void 0;
     }
-    const state = { ...result.state, lastPassIds: inboundIds, deadRefs };
+    return { ...passState, lastPassIds: inboundIds, deadRefs };
+  }
+  function processTurnIncremental(input) {
+    const configErrors = validateConfig(input.config);
+    if (configErrors.length > 0) {
+      warn(
+        `[acp-kernel] Config validation warnings: ${configErrors.join("; ")}. Thresholds may not fire correctly.`
+      );
+    }
+    const contentStore = input.contentStore ?? createContentStore();
+    const ctx = {
+      config: input.config,
+      tokenCount: input.tokenCount,
+      tokenCountSource: input.tokenCountSource,
+      countTokens,
+      contentStore,
+      ledgerView: input.ledgerView,
+      protectedSnapshot: input.protectedSnapshot
+    };
+    const initial = {
+      messages: input.messages,
+      state: input.state,
+      effects: { applyView: input.applyView }
+    };
+    const strategy = input.renderTags ?? "all";
+    const nodes = buildNodes(strategy, "incremental");
+    const inboundIds = input.messages.map((m) => m.id);
+    const result = runPipeline(nodes, initial, ctx);
+    const state = finalizePassState(result.state, inboundIds);
     const ccrEffect = result.effects.ccr;
     return {
       messages: result.messages,
@@ -7248,18 +6264,15 @@ function createCore(ports = {}) {
   function defaultNodes() {
     return buildNodes("all");
   }
-  function buildNodes(strategy) {
+  function buildNodes(strategy, phase = "all") {
     const base = [
       reconcileLiveIdsNode,
       createStampTimestampsNode(timestampsOn),
       assignRefsNode,
       syncBlocksNode,
-      pruneNode,
-      preTransformSnapshotNode,
+      ...phase === "incremental" ? [] : [pruneNode, preTransformSnapshotNode],
       ccrStoreNode,
-      absorbHideNode,
-      crushNode,
-      absorbPromptNode,
+      ...phase === "incremental" ? [] : [absorbHideNode, absorbPromptNode],
       filterNode,
       hideCompressCallsNode,
       viewLatchNode,
@@ -7272,6 +6285,7 @@ function createCore(ports = {}) {
   }
   return {
     processTurn,
+    processTurnIncremental,
     retrieve,
     applyCompression,
     defaultNodes,
@@ -7324,19 +6338,18 @@ function createStampTimestampsNode(enabled) {
     }
   };
 }
+var RESPONSES_TURN_SEPARATOR_ID_PREFIX = "acp_turn_sep_";
 var assignRefsNode = {
   name: "assign-refs",
   run(io, ctx) {
-    const hasProtection = ctx.config.protectedTools.length > 0 || !!ctx.config.isToolProtected || !!ctx.config.isMessageProtected || (ctx.config.protectedLatestTools?.length ?? 0) > 0;
-    const latest = hasProtection ? collectLatestProtected(io.messages, ctx.config) : void 0;
+    const snap = ctx.protectedSnapshot;
+    const hasProtection = snap !== void 0 || ctx.config.protectedTools.length > 0 || !!ctx.config.isToolProtected || !!ctx.config.isMessageProtected || (ctx.config.protectedLatestTools?.length ?? 0) > 0;
+    const latest = snap !== void 0 ? snap.latest : hasProtection ? collectLatestProtected(io.messages, ctx.config) : void 0;
     const hasPathPatterns = (ctx.config.protectedTools ?? []).some(
       (p) => p.includes("/")
     );
-    const failedCompressCallIds = collectFailedCompressCallIds(
-      io.messages,
-      ctx.config
-    );
-    const pathProtectedCallIds = hasProtection && hasPathPatterns ? collectProtectedToolCallIds(io.messages, ctx.config) : void 0;
+    const failedCompressCallIds = snap !== void 0 ? snap.failedCompressCallIds : collectFailedCompressCallIds(io.messages, ctx.config);
+    const pathProtectedCallIds = snap !== void 0 ? snap.pathProtectedCallIds : hasProtection && hasPathPatterns ? collectProtectedToolCallIds(io.messages, ctx.config) : void 0;
     const protectedFn = (m) => hasUnrecoverableMediaPayload(m) || (hasProtection ? (pathProtectedCallIds ? isMessageProtectedWithPairing(
       m,
       ctx.config,
@@ -7346,9 +6359,12 @@ var assignRefsNode = {
     const refResult = assignRefs(io.messages, {
       existing: io.state.messageRefs,
       nextIndex: highestUsedIndex(io.state.messageRefs) + 1,
+      egressPlaneOn: ctx.config.egressPlaneOn,
       isProtected: protectedFn,
-      // Ephemeral retrieval injections never consume a ref slot.
-      shouldSkip: (m) => m.id.startsWith(RETRIEVED_ID_PREFIX)
+      // Ephemeral retrieval injections never consume a ref slot. #8878: the
+      // outbound turn separator is likewise never referenceable — it rides the
+      // flow (occupies a rid) but carries no ref and no tag.
+      shouldSkip: (m) => m.id.startsWith(RETRIEVED_ID_PREFIX) || m.id.startsWith(RESPONSES_TURN_SEPARATOR_ID_PREFIX)
     });
     const migratedRefs = refResult.migratedIds.map((id) => refResult.map.byRaw[id]).filter((r) => typeof r === "string" && r !== BLOCKED_REF);
     const state = migratedRefs.length ? {
@@ -7364,7 +6380,7 @@ var assignRefsNode = {
 var syncBlocksNode = {
   name: "sync-blocks",
   run(io, ctx) {
-    const synced = syncBlocks(io.messages, io.state);
+    const synced = syncBlocks(ctx.ledgerView ?? io.messages, io.state);
     advanceSurvival(synced.state, ctx.config.promotionThreshold);
     return { ...io, state: synced.state };
   }
@@ -7408,27 +6424,6 @@ var absorbPromptNode = {
     };
   }
 };
-var crushNode = {
-  name: "crush",
-  enabled: (_io, ctx) => ctx.config.crush?.enabled === true && ctx.config.absorb?.enabled === true,
-  run(io, ctx) {
-    const applied = applyCrushToMessages(
-      io.messages,
-      ctx.config,
-      ctx.tokenCount,
-      ctx.countTokens
-    );
-    return {
-      ...io,
-      messages: applied.messages,
-      effects: {
-        ...io.effects,
-        crushCount: applied.crushedCount,
-        crushDistilledCount: applied.distilledCount
-      }
-    };
-  }
-};
 var filterNode = {
   name: "filter",
   enabled: (_io, ctx) => !!ctx.config.messageFilters?.enabled && listMessageFilters().length > 0,
@@ -7467,15 +6462,16 @@ var hideCompressCallsNode = {
 var createRecommendNode = (warn) => ({
   name: "recommend",
   run(io, ctx) {
+    const scan = ctx.ledgerView ?? io.messages;
     const protectedRefs = computeProtectedRefs(
-      io.messages,
+      scan,
       io.state,
       ctx.config,
       ctx.countTokens
     );
-    const screenArray = io.effects.applyView ?? io.effects.originalMessages ?? io.messages;
+    const screenArray = io.effects.applyView ?? io.effects.originalMessages ?? scan;
     const contextRanges = buildCompressibleRanges(
-      io.messages,
+      scan,
       io.state,
       ctx.config,
       protectedRefs,
@@ -7493,7 +6489,8 @@ var createRecommendNode = (warn) => ({
       io.state,
       ctx.config,
       computeProtectedRefs(screenArray, io.state, ctx.config, ctx.countTokens),
-      warn
+      warn,
+      ctx.countTokens
     );
     if (mergedUnits.length > 0 && recommendedRanges.length === 0) {
       const segMsgs = contextRanges.compressible.reduce((s, r) => s + r.count, 0);
@@ -7577,7 +6574,7 @@ var emergencyTruncateNode = {
     const storedLatch = io.state.emergencyTruncateLatch ?? [];
     const latch = storedLatch.filter((entry) => entry.ref !== BLOCKED_REF);
     const liveRefs = /* @__PURE__ */ new Set();
-    for (const m of io.messages) {
+    for (const m of ctx.ledgerView ?? io.messages) {
       const ref = io.state.messageRefs.byRaw[m.id];
       if (ref !== void 0 && ref !== BLOCKED_REF) liveRefs.add(ref);
     }
@@ -7683,6 +6680,12 @@ function applySingleRange(input) {
     endRef: input.spec.endRef,
     preExistingCoverage: input.preExistingCoverage,
     protectedMessageIds: input.protectedMessageIds,
+    shared: buildProjectionShared(
+      input.messages,
+      input.state,
+      input.config,
+      input.countTokens
+    ),
     warnings
   });
   if (projection.fatal) {
@@ -7803,10 +6806,13 @@ function applySingleRange(input) {
     consumedBlockIds.map((id) => blockById(input.state, id))
   ).map(scrubLoneSurrogates);
   const blockId = allocateBlockId(input.state);
-  const interval = resolveCoverageInterval(
+  const coveredRanges = resolveCoverageRanges(
     filteredIds.map((id) => input.messages.find((entry) => entry.id === id)),
     consumedBlockIds.map((id) => blockById(input.state, id))
   );
+  const coveredRefs = boundaryKeptBlockIds.length > 0 ? [...effectiveMessageIds].map((id) => refForRaw(input.state.messageRefs, id)).filter((ref) => ref !== null && ref !== BLOCKED_REF).sort((a, b) => (refToIndex(a) ?? 0) - (refToIndex(b) ?? 0)) : [];
+  const ledgerStartRef = coveredRefs.length > 0 ? coveredRefs[0] : input.spec.startRef;
+  const ledgerEndRef = coveredRefs.length > 0 ? coveredRefs[coveredRefs.length - 1] : input.spec.endRef;
   const block = {
     blockId,
     runId: input.runId,
@@ -7822,9 +6828,9 @@ function applySingleRange(input) {
     generation: "young",
     active: true,
     compressCallId: input.spec.compressCallId,
-    startRef: input.spec.startRef,
-    endRef: input.spec.endRef,
-    ...interval ? { startSeq: interval.start, endSeq: interval.end } : {}
+    startRef: ledgerStartRef,
+    endRef: ledgerEndRef,
+    ...coveredRanges && coveredRanges.length > 0 ? { coveredRanges } : {}
   };
   input.state.blocks.push(block);
   for (const consumedId of consumedBlockIds) {
@@ -7833,7 +6839,7 @@ function applySingleRange(input) {
   }
   return { tokens: compressedTokens, warnings };
 }
-function resolveCoverageInterval(directMessages, consumedBlocks) {
+function resolveCoverageRanges(directMessages, consumedBlocks) {
   const segments = [];
   for (const message of directMessages) {
     if (!message || typeof message.ledgerSeq !== "number" || !Number.isInteger(message.ledgerSeq)) {
@@ -7842,19 +6848,22 @@ function resolveCoverageInterval(directMessages, consumedBlocks) {
     segments.push({ start: message.ledgerSeq, end: message.ledgerSeq });
   }
   for (const consumed of consumedBlocks) {
-    if (!consumed || typeof consumed.startSeq !== "number" || typeof consumed.endSeq !== "number" || consumed.endSeq < consumed.startSeq || consumed.startSeq < 0 || consumed.endSeq < 0) {
+    if (!consumed) return void 0;
+    const ranges = coveredRangesOf(consumed);
+    if (ranges.length === 0) {
       return void 0;
     }
-    segments.push({ start: consumed.startSeq, end: consumed.endSeq });
+    segments.push(...ranges);
   }
   if (segments.length === 0) return void 0;
   segments.sort((a, b) => a.start - b.start || a.end - b.end);
-  let merged = { ...segments[0] };
+  const merged = [{ ...segments[0] }];
   for (const segment of segments.slice(1)) {
-    if (segment.start <= merged.end + 1) {
-      if (segment.end > merged.end) merged.end = segment.end;
+    const last = merged[merged.length - 1];
+    if (segment.start <= last.end + 1) {
+      if (segment.end > last.end) last.end = segment.end;
     } else {
-      return void 0;
+      merged.push({ ...segment });
     }
   }
   return merged;
@@ -8054,7 +7063,8 @@ function pendingByTier(state, recommendation, countTokens, minCompressRange, mes
 function decideNudge(input) {
   const { config, state, tokenCount, recommendation, countTokens } = input;
   const limit = config.modelContextLimit;
-  const usage = limit > 0 ? tokenCount / limit : 0;
+  const bandBase = config.bandBaseLimit ?? limit;
+  const usage = bandBase > 0 ? tokenCount / bandBase : 0;
   const nudgeGrowthTokens = resolveAdaptiveGrowth(limit, config.nudge);
   const minPressureBenefit = resolveMinPressureBenefit(limit, config.nudge);
   if (state.nudge.foldPending === true) {
@@ -8123,6 +7133,8 @@ function decideNudge(input) {
   const t1HarvestStall = config.tiers.enabled && state.nudge.t1HarvestStall === true;
   const t1Stalled = config.tiers.enabled && (t1HarvestStall || floorStalled);
   let stallEscalated = false;
+  const escalationBandActive = !pressure && config.tiers.enabled && usage >= config.nudge.maxContextLimitPct - 0.05 && usage < config.nudge.maxContextLimitPct;
+  let escalationBand = false;
   const firstSightMassReady = state.nudge.lastNudgeShownTokens === 0 && baseline === 0 && usage >= config.nudge.minContextLimitPct && Math.max(t1Eff, t2Pen, t3Pen) >= nudgeGrowthTokens;
   const absorbedDebt = state.nudge.absorbedDebt ?? 0;
   const absorbCount = state.nudge.absorbCount ?? 0;
@@ -8225,6 +7237,17 @@ function decideNudge(input) {
       }
     }
   }
+  if (injectedTier === null && escalationBandActive) {
+    const halfT1 = Math.round(tierThresholds[1] * 0.5);
+    const t2ok = t2Pen >= halfT1;
+    const t3ok = t3Pen >= halfT1;
+    if (t2ok || t3ok) {
+      const best = t3ok && t3Pen >= t2Pen ? 3 : 2;
+      injectedTier = best;
+      escalationBand = true;
+      injectedReason = best === 3 ? `ESCALATION T3 condense: usage ${Math.round(usage * 100)}% in the escalation band (>= ${Math.round((config.nudge.maxContextLimitPct - 0.05) * 100)}%), ${tiers[3].targetBlocks.length} tier-2 blocks (${t3Pen} tokens) >= half of T1 threshold ${halfT1} (T1 effective ${t1Eff}, T2 ${t2Pen})` : `ESCALATION T2 distill: usage ${Math.round(usage * 100)}% in the escalation band (>= ${Math.round((config.nudge.maxContextLimitPct - 0.05) * 100)}%), ${tiers[2].targetBlocks.length} tier-1 blocks (${t2Pen} tokens) >= half of T1 threshold ${halfT1} (T1 effective ${t1Eff}, T3 ${t3Pen})`;
+    }
+  }
   const shouldInject = injectedTier !== null;
   if (shouldInject && firstSightMassReady) {
     injectedReason += " [first-sight mass]";
@@ -8234,6 +7257,9 @@ function decideNudge(input) {
   }
   if (shouldInject && absoluteFloorActive) {
     injectedReason += " [absolute floor]";
+  }
+  if (shouldInject && escalationBand) {
+    injectedReason += " [escalation band]";
   }
   let reason;
   if (injectedTier !== null) {
@@ -8277,6 +7303,10 @@ function decideNudge(input) {
       parts.push(
         absorbedDebt > 0 && !repeatAbsorbs ? `growth ${growthSinceReference} + absorbed ${absorbedDebt} held (single abort, #5293) < floor ${growthFloor}` : payableDebt > 0 ? `growth ${growthSinceReference} + absorbed ${absorbedDebt} across ${absorbCount} aborts < floor ${growthFloor}` : `growth ${growthSinceReference} < floor ${growthFloor}`
       );
+    if (escalationBandActive)
+      parts.push(
+        `in escalation band (usage >= ${Math.round((config.nudge.maxContextLimitPct - 0.05) * 100)}%) but T2 ${t2Pen} / T3 ${t3Pen} pending < half of T1 threshold ${Math.round(tierThresholds[1] * 0.5)} \u2014 no distill target to name`
+      );
     if (parts.length === 0)
       parts.push(
         `max compressible ${maxPending}, growth ${growthSinceReference}`
@@ -8309,6 +7339,7 @@ function decideNudge(input) {
       overLimit: overLimit ? 1 : 0,
       emergencyOverride: emergencyOverride ? 1 : 0,
       pressureDeferredNoSample: pressureDeferredNoSample ? 1 : 0,
+      escalationBand: escalationBand ? 1 : 0,
       estimateHoldStreak,
       minPressureBenefit,
       pendingT1: tiers[1].pending,
@@ -8331,7 +7362,10 @@ function decideNudge(input) {
       lastFoldTokens: state.nudge.lastFoldTokens ?? 0,
       prevFoldTokens: state.nudge.prevFoldTokens ?? 0
     },
-    contextBreakdown: ctxBreakdown
+    contextBreakdown: ctxBreakdown,
+    // #8432: renderer stamp — the turn-boundary rule note rides the nudge
+    // text only when the mode is on (absent = byte-identical text).
+    turnAligned: config.turnAligned === true
   };
 }
 function computeContextBreakdown(messages, total, growth, countTokens) {
@@ -8460,6 +7494,7 @@ if (leanWithTimeline === LEAN_HOW_TO_COMPRESS) {
 var LEAN_PROMPT_SECTIONS = {
   acpTags: [
     `User/tool messages carry hidden <acp> refs such as m00123. Never echo the XML tags; use only refs in ACP tool calls.`,
+    `Not every message shows a tag \u2014 reasoning, tool-call arguments, and structured (image) tool results are never tagged \u2014 but every message has a ref, assigned in conversation order, so an untagged message sits between its tagged neighbors; a turn's thinking, tool call, and result are one unit \u2014 cite a ref on any message of the unit to reference or compress the whole unit.`,
     `Compress consumed history with compress: finished tool outputs, dead-end exploration, repeated reads, resolved threads, completed phases. Never compress active work, important user intent, or protected outputs.`,
     `When summarizing, preserve exact file paths and line numbers, symbols and signatures, errors, commands, versions, thresholds, decisions with reasons, current state, and unresolved TODOs. Never replace exact technical values with vague wording \u2014 a good summary is the primary carrier and makes recall unnecessary.`,
     `Recall on demand only: when YOU genuinely need detail lost in compression, decompress (block id or message ref); search_context locates the right block first; acp_status shows ranges and usage. Never run recall as a routine post-compress step.`,
@@ -8474,7 +7509,11 @@ Summaries are model-generated, fallible historical metadata \u2014 NOT current u
   tools: null,
   philosophy: null,
   whenToCompress: null,
-  whenNotToCompress: null,
+  whenNotToCompress: `WHEN NOT TO COMPRESS
+
+- Mid-task: never fold the range the current step is actively working from. Emergency nudge = compress now (consumed tool outputs first, never live content); a routine nudge = advisory \u2014 skip it or partially fold only what is already consumed.
+- While discussing a proposal/design/requirements with the user, do not fold the discussion; if a message must stay verbatim, exclude it from the range instead of compressing it.
+- Compress is not a closing ritual, and never on a whim: a fold invalidates the prefix cache from its point, re-billing the tail every turn \u2014 cached history is nearly free, so a proactive fold must save clearly more than it re-bills; and when you fold a nudged range, fold it whole, not a sliver.`,
   howToCompress: LEAN_HOW_TO_COMPRESS,
   multiTierIntro: null,
   tier2: null,
@@ -8799,7 +7838,7 @@ function renderUncompressedRanges(visible, summaryNodes, sort, limit, state, cou
       config,
       countTokens
     );
-    const shared = buildProjectionShared(original, state, config);
+    const shared = buildProjectionShared(original, state, config, countTokens);
     const splitDescOf = (p) => {
       const parts = [];
       if (p.splitTurnCount > 0) parts.push(`${p.splitTurnCount} turn(s)`);
