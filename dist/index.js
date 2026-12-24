@@ -12378,9 +12378,25 @@ var MAX_SESSIONS = 30;
 function positiveInt(value) {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
 }
+function summaryTextOf(summary) {
+  if (typeof summary === "string") return summary;
+  if (!Array.isArray(summary)) return "";
+  let text = "";
+  for (const block of summary) {
+    if (typeof block === "string") {
+      text += block;
+    } else if (block !== null && typeof block === "object") {
+      const candidate = block.text;
+      if (typeof candidate === "string") text += candidate;
+    }
+  }
+  return text;
+}
 function buildSessionTimeline(events) {
   const allPoints = [];
   const rawCompactions = [];
+  let totalSavedTokens = 0;
+  let foldCount = 0;
   for (const event of events) {
     if (event.type === "assistant/message") {
       const usage = event.data?.usage;
@@ -12406,6 +12422,9 @@ function buildSessionTimeline(events) {
     } else if (event.type === "compaction/summary") {
       const data = event.data;
       const shadowed = positiveInt(data?.shadowedTokenCount);
+      const summaryTokens = positiveInt(defaultCountTokens(summaryTextOf(data?.summary)));
+      totalSavedTokens += shadowed - summaryTokens;
+      foldCount += 1;
       rawCompactions.push({
         seq: event.seq,
         time: typeof event.time === "number" ? event.time : 0,
@@ -12430,7 +12449,9 @@ function buildSessionTimeline(events) {
     points,
     compactions: compactions.slice(-MAX_COMPACTION_MARKS),
     totalPoints,
-    peakTokens
+    peakTokens,
+    totalSavedTokens: Math.max(0, totalSavedTokens),
+    foldCount
   };
 }
 function latestTitle(events) {
@@ -12615,7 +12636,9 @@ async function collectDashboardSnapshot(ctx, env, requestedSessionId) {
       latestHitPct,
       avgHitPct,
       peakTokens: timeline.peakTokens,
-      totalPoints: timeline.totalPoints
+      totalPoints: timeline.totalPoints,
+      totalSavedTokens: timeline.totalSavedTokens,
+      foldCount: timeline.foldCount
     },
     timeline: timeline.points,
     compactions: timeline.compactions,

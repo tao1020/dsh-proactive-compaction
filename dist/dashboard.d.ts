@@ -44,6 +44,9 @@ export interface DashboardTimeline {
     /** Number of usage points before slicing (the chart shows the latest slice). */
     totalPoints: number;
     peakTokens: number;
+    /** Cumulative net tokens saved across all compaction/summary events. */
+    totalSavedTokens: number;
+    foldCount: number;
 }
 export interface DashboardSessionSummary {
     id: string;
@@ -107,6 +110,8 @@ export interface DashboardSession {
         avgHitPct: number | null;
         peakTokens: number;
         totalPoints: number;
+        totalSavedTokens: number;
+        foldCount: number;
     };
     timeline: DashboardTimelinePoint[];
     compactions: DashboardCompactionMark[];

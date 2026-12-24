@@ -4,7 +4,7 @@
 
 早期 fork 自 [ranxianglei/billion-context](https://github.com/ranxianglei/billion-context)，此后由本仓独立维护：压缩内核 [acp-kernel](https://github.com/ranxianglei/acp-kernel) 原样内置在 `kernel/`，DeepSeek Harness 适配层（`src/`）为原创。
 
-> 当前版本 0.10.1，仍在开发中；DeepSeek Harness 自身也处于公开测试版。请勿用于生产环境，后续版本可能有破坏性变更。
+> 当前版本 0.10.2，仍在开发中；DeepSeek Harness 自身也处于公开测试版。请勿用于生产环境，后续版本可能有破坏性变更。
 
 [English](./README.en.md)
 
@@ -45,7 +45,7 @@ dsh plugin --profile web add dsh-proactive-compaction
 `dist/` 已提交到仓库，从 git 源安装不需要构建：
 
 ```bash
-dsh plugin --profile web add github:tao1020/dsh-proactive-compaction#v0.10.1
+dsh plugin --profile web add github:tao1020/dsh-proactive-compaction#v0.10.2
 ```
 
 安装前提、自定义组合行和验证步骤见 [docs/INSTALL.md](docs/INSTALL.md)。
@@ -65,7 +65,7 @@ dsh plugin --profile web add github:tao1020/dsh-proactive-compaction#v0.10.1
 
 web 端设置页会多一个「上下文压缩 (ACP)」标签页，里面有强制压缩白名单和「压缩分析」（选一份会话 .jsonl，在浏览器本地统计各注入帧的可压缩性，不上传、不调模型）。
 
-web 端还带「上下文洞察」Dashboard：在对话页标题栏下方、与「对话」并列的顶部标签页中打开（同上游代理插件的 Context 标签位置），不占用左侧会话栏。它展示当前上下文与窗口/阈值、每次模型请求的上下文大小轨迹（来自会话日志的 provider usage）、缓存命中率、上下文组成和活跃压缩块。纯本地只读视图，不调用模型、不消耗 Token，也不向对话写入任何内容。
+web 端还带「上下文洞察」Dashboard：在对话页标题栏下方、与「对话」并列的顶部标签页中打开（同上游代理插件的 Context 标签位置），不占用左侧会话栏。它展示当前上下文与窗口/阈值、累计已节省 Token（按每次压缩折叠前 token 减新摘要 token 估算）、每次模型请求的上下文大小轨迹（来自会话日志的 provider usage）、缓存命中率、上下文组成和活跃压缩块。纯本地只读视图，不调用模型、不消耗 Token，也不向对话写入任何内容。
 
 ## 配置
 

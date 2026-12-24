@@ -4,7 +4,7 @@ A context-compaction backend for [DeepSeek Harness](https://github.com/deepseek-
 
 Forked early on from [ranxianglei/billion-context](https://github.com/ranxianglei/billion-context) and maintained independently here since: the compaction kernel [acp-kernel](https://github.com/ranxianglei/acp-kernel) is vendored as-is in `kernel/`, and the DeepSeek Harness adapter layer (`src/`) is original work in this repo.
 
-> Version 0.10.1, still under development; DeepSeek Harness itself is also in public beta. Not for production use — later versions may introduce breaking changes.
+> Version 0.10.2, still under development; DeepSeek Harness itself is also in public beta. Not for production use — later versions may introduce breaking changes.
 
 [中文](./README.md)
 
@@ -45,7 +45,7 @@ A plain `npm install dsh-proactive-compaction` installs the package without touc
 `dist/` is committed to the repo, so installing from a git source needs no build step:
 
 ```bash
-dsh plugin --profile web add github:tao1020/dsh-proactive-compaction#v0.10.1
+dsh plugin --profile web add github:tao1020/dsh-proactive-compaction#v0.10.2
 ```
 
 Install prerequisites, custom composition lines, and verification steps are in [docs/INSTALL.md](docs/INSTALL.md).
@@ -65,7 +65,7 @@ The slash command `/acp-prune` has four subcommands: `status`, `compress`, `deco
 
 The web settings page gains a "Context Compression (ACP)" tab with a force-compression allowlist and a "Compression Analysis" view (pick a session .jsonl and count the compressibility of injected frames locally in the browser — nothing is uploaded and no model is called).
 
-The web client also ships a Context insights dashboard as a top conversation tab beside Chat, below the title bar (the same slot as the upstream proxy plugin's Context tab), so it takes no space in the left sidebar. It shows current context and window/thresholds, the per-request context-size trajectory (from provider usage in the session log), cache hit rate, context composition, and active compressed blocks. It is a local read-only view: no model calls, no token cost, and nothing is written into the conversation.
+The web client also ships a Context insights dashboard as a top conversation tab beside Chat, below the title bar (the same slot as the upstream proxy plugin's Context tab), so it takes no space in the left sidebar. It shows current context and window/thresholds, cumulative tokens saved (estimated per compression as shadowed tokens minus the new summary tokens), the per-request context-size trajectory (from provider usage in the session log), cache hit rate, context composition, and active compressed blocks. It is a local read-only view: no model calls, no token cost, and nothing is written into the conversation.
 
 ## Configuration
 

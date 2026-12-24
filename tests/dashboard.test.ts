@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { defaultCountTokens } from 'acp-kernel'
 import AcpCompactionEngine from '../src/index.ts'
 import {
   buildSessionTimeline,
@@ -18,7 +19,7 @@ function usageEvent(seq: number, time: number, usage: Record<string, number>): u
 test('dashboard timeline reads provider usage, cache hit and compaction marks', () => {
   const events = [
     usageEvent(10, 1000, { inputTokens: 100, outputTokens: 20 }),
-    { type: 'compaction/summary', seq: 15, time: 1500, data: { shadowedTokenCount: 500 } },
+    { type: 'compaction/summary', seq: 15, time: 1500, data: { shadowedTokenCount: 500, summary: [{ type: 'text', text: 'summary of five hundred tokens' }] } },
     usageEvent(20, 2000, { inputTokens: 30, cacheReadTokens: 170, cacheWriteTokens: 10, outputTokens: 5 }),
   ]
   const timeline = buildSessionTimeline(events as never)
@@ -28,6 +29,8 @@ test('dashboard timeline reads provider usage, cache hit and compaction marks', 
   assert.equal(timeline.points[1]!.tokens, 210)
   assert.ok(Math.abs(timeline.points[1]!.hitPct! - (170 / 210) * 100) < 1e-9)
   assert.equal(timeline.peakTokens, 210)
+  assert.equal(timeline.foldCount, 1)
+  assert.equal(timeline.totalSavedTokens, 500 - defaultCountTokens('summary of five hundred tokens'))
   assert.equal(timeline.compactions.length, 1)
   assert.equal(timeline.compactions[0]!.atPoint, 1)
   assert.equal(timeline.compactions[0]!.shadowed, 500)

@@ -57,6 +57,9 @@ export interface DashboardTimeline {
   /** Number of usage points before slicing (the chart shows the latest slice). */
   totalPoints: number
   peakTokens: number
+  /** Cumulative net tokens saved across all compaction/summary events. */
+  totalSavedTokens: number
+  foldCount: number
 }
 
 export interface DashboardSessionSummary {
@@ -121,6 +124,8 @@ export interface DashboardSession {
     avgHitPct: number | null
     peakTokens: number
     totalPoints: number
+    totalSavedTokens: number
+    foldCount: number
   }
   timeline: DashboardTimelinePoint[]
   compactions: DashboardCompactionMark[]
@@ -143,6 +148,22 @@ function positiveInt(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value) : 0
 }
 
+/** Plain text inside a compaction summary's ContentBlock[] (or a legacy string). */
+function summaryTextOf(summary: unknown): string {
+  if (typeof summary === 'string') return summary
+  if (!Array.isArray(summary)) return ''
+  let text = ''
+  for (const block of summary) {
+    if (typeof block === 'string') {
+      text += block
+    } else if (block !== null && typeof block === 'object') {
+      const candidate = (block as { text?: unknown }).text
+      if (typeof candidate === 'string') text += candidate
+    }
+  }
+  return text
+}
+
 interface UsageShape {
   inputTokens?: number
   outputTokens?: number
@@ -158,6 +179,8 @@ interface UsageShape {
 export function buildSessionTimeline(events: readonly SessionEvent[]): DashboardTimeline {
   const allPoints: DashboardTimelinePoint[] = []
   const rawCompactions: Array<{ seq: number; time: number; shadowed: number }> = []
+  let totalSavedTokens = 0
+  let foldCount = 0
 
   for (const event of events) {
     if (event.type === 'assistant/message') {
@@ -183,8 +206,15 @@ export function buildSessionTimeline(events: readonly SessionEvent[]): Dashboard
         hitPct,
       })
     } else if (event.type === 'compaction/summary') {
-      const data = event.data as { shadowedTokenCount?: number; shadowedSeqs?: unknown } | undefined
+      const data = event.data as {
+        shadowedTokenCount?: number
+        shadowedSeqs?: unknown
+        summary?: unknown
+      } | undefined
       const shadowed = positiveInt(data?.shadowedTokenCount)
+      const summaryTokens = positiveInt(defaultCountTokens(summaryTextOf(data?.summary)))
+      totalSavedTokens += shadowed - summaryTokens
+      foldCount += 1
       rawCompactions.push({
         seq: event.seq,
         time: typeof event.time === 'number' ? event.time : 0,
@@ -212,6 +242,8 @@ export function buildSessionTimeline(events: readonly SessionEvent[]): Dashboard
     compactions: compactions.slice(-MAX_COMPACTION_MARKS),
     totalPoints,
     peakTokens,
+    totalSavedTokens: Math.max(0, totalSavedTokens),
+    foldCount,
   }
 }
 
@@ -434,6 +466,8 @@ export async function collectDashboardSnapshot(
       avgHitPct,
       peakTokens: timeline.peakTokens,
       totalPoints: timeline.totalPoints,
+      totalSavedTokens: timeline.totalSavedTokens,
+      foldCount: timeline.foldCount,
     },
     timeline: timeline.points,
     compactions: timeline.compactions,

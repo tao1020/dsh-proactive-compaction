@@ -123,17 +123,22 @@ window.__ModuleLoader__.load({
       dashNoAgent: '当前会话没有活动 Agent，只显示历史用量和压缩块。',
       dashSession: '会话',
       dashCardContext: '当前上下文',
+      dashCardTotalSaved: '已节省 Token',
+      dashTotalSavedNote: '累计 {n} 次压缩 · 相对未压缩约省 {pct}',
+      dashTotalSavedNoPct: '累计 {n} 次压缩（本地估算）',
+      dashTotalSavedEmpty: '还没有压缩过，暂无节省',
+      dashTotalSavedHint: '所有 compaction/summary 的折叠前 token 减去新摘要 token 的累计（本地估算）',
       dashCardBlock: '活跃压缩块',
       dashCardSaved: '已回收',
       dashCardCache: '缓存命中率',
       dashCardWindow: '窗口上限',
       dashUsed: '已用 {pct} · 可用 {limit}',
-      dashSavedNote: '压缩块回收的输入 Token',
+      dashSavedNote: '当前活跃块回收的输入 Token',
       dashCacheNote: '最近一次请求 · 均值 {avg}',
       dashWindowNote: '原始 {raw} · 预留输出 {reserved}',
       dashChartTitle: '上下文大小轨迹',
       dashChartNote: '每次模型请求的输入 Token（未缓存 + 缓存读取/写入）',
-      dashChartFooter: '{n} 次请求 · 峰值 {peak} · 最近 {latest}',
+      dashChartFooter: '{n} 次请求 · 峰值 {peak} · 最近 {latest} · 累计已省 {saved}',
       dashChartEmpty: '还没有请求用量数据；发送一条消息后就会出现曲线。',
       dashChartCacheTitle: '缓存命中率',
       dashChartCacheNote: '每次请求的 cacheRead / 总输入',
@@ -246,17 +251,22 @@ window.__ModuleLoader__.load({
       dashNoAgent: 'This session has no live Agent; showing history and compressed blocks only.',
       dashSession: 'Session',
       dashCardContext: 'Current context',
+      dashCardTotalSaved: 'Tokens saved',
+      dashTotalSavedNote: '{n} compressions · saved ~{pct} vs. uncompressed',
+      dashTotalSavedNoPct: '{n} compressions (local estimate)',
+      dashTotalSavedEmpty: 'No compressions yet, nothing saved',
+      dashTotalSavedHint: 'Sum over compaction/summary events of shadowed tokens minus the new summary tokens (local estimate)',
       dashCardBlock: 'Active blocks',
       dashCardSaved: 'Reclaimed',
       dashCardCache: 'Cache hit',
       dashCardWindow: 'Window limit',
       dashUsed: '{pct} used · {limit} usable',
-      dashSavedNote: 'Input tokens reclaimed by blocks',
+      dashSavedNote: 'Input tokens reclaimed by active blocks',
       dashCacheNote: 'Latest request · avg {avg}',
       dashWindowNote: 'raw {raw} · output reserved {reserved}',
       dashChartTitle: 'Context size trajectory',
       dashChartNote: 'Input tokens per model request (uncached + cache read/write)',
-      dashChartFooter: '{n} requests · peak {peak} · latest {latest}',
+      dashChartFooter: '{n} requests · peak {peak} · latest {latest} · saved {saved}',
       dashChartEmpty: 'No usage points yet; send a message and the curve will appear.',
       dashChartCacheTitle: 'Cache hit rate',
       dashChartCacheNote: 'cacheRead / total input per request',
@@ -1317,6 +1327,8 @@ window.__ModuleLoader__.load({
       '.acp-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:10px}',
       '.acp-card,.acp-panel{border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.3));border-radius:12px;background:color-mix(in srgb,currentColor 3%,transparent);min-width:0}',
       '.acp-card{padding:12px 14px}',
+      '.acp-card-saved{border-color:var(--dsw-alias-state-success-primary,var(--dsw-alias-border-l2,rgba(128,128,128,.3)))}',
+      '.acp-card-saved .acp-value{color:var(--dsw-alias-state-success-primary,inherit)}',
       '.acp-label{font-size:.76rem;line-height:1.3;color:var(--dsw-alias-label-secondary,inherit);margin-bottom:5px}',
       '.acp-value{font-size:1.3rem;font-weight:650;line-height:1.25;overflow-wrap:anywhere}',
       '.acp-note{font-size:.74rem;line-height:1.4;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary,inherit));margin-top:5px;overflow-wrap:anywhere}',
@@ -1635,6 +1647,22 @@ window.__ModuleLoader__.load({
         h('div', { className: 'acp-value' }, String(stats.activeBlocks == null ? blocks.length : stats.activeBlocks)),
         h('div', { className: 'acp-note' }, t('dashCardSaved') + ' ' + acpFmtTokens(stats.savedTokens || 0) + ' · ' + t('dashSavedNote')),
       ))
+      var totalSaved = acpPositive(stats.totalSavedTokens)
+      var foldCount = typeof stats.foldCount === 'number' && isFinite(stats.foldCount) ? stats.foldCount : 0
+      var totalSavedNote
+      if (foldCount === 0 && totalSaved === 0) {
+        totalSavedNote = t('dashTotalSavedEmpty')
+      } else if (pressure && pressure.tokens > 0) {
+        var savedPct = totalSaved / (pressure.tokens + totalSaved) * 100
+        totalSavedNote = t('dashTotalSavedNote').replace('{n}', String(foldCount)).replace('{pct}', acpFmtPct(savedPct))
+      } else {
+        totalSavedNote = t('dashTotalSavedNoPct').replace('{n}', String(foldCount))
+      }
+      cards.push(h('div', { className: 'acp-card acp-card-saved', key: 'card-total-saved', title: t('dashTotalSavedHint') },
+        h('div', { className: 'acp-label' }, t('dashCardTotalSaved')),
+        h('div', { className: 'acp-value' }, acpFmtTokens(totalSaved)),
+        h('div', { className: 'acp-note' }, totalSavedNote),
+      ))
       cards.push(h('div', { className: 'acp-card', key: 'card-cache' },
         h('div', { className: 'acp-label' }, t('dashCardCache')),
         h('div', { className: 'acp-value' }, latestHit == null ? '—' : latestHit.toFixed(1) + '%'),
@@ -1678,7 +1706,8 @@ window.__ModuleLoader__.load({
             t('dashChartFooter')
               .replace('{n}', String(sess.totalPoints || timeline.length))
               .replace('{peak}', acpFmtTokens(stats.peakTokens || 0))
-              .replace('{latest}', acpFmtTokens(lastPoint ? lastPoint.tokens : 0)),
+              .replace('{latest}', acpFmtTokens(lastPoint ? lastPoint.tokens : 0))
+              .replace('{saved}', acpFmtTokens(totalSaved)),
           ),
         ))
       } else {
