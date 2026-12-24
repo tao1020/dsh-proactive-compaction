@@ -6,7 +6,7 @@ import {
   ManualCompactionError
 } from "@deepseek-ai/dsh-compaction";
 
-// kernel/dist/chunk-VKVBBMTU.js
+// kernel/dist/chunk-QVKD5OUY.js
 import { createRequire } from "module";
 var REF_WIDTH = 5;
 var MIN_INDEX = 1;
@@ -344,7 +344,7 @@ function advanceSurvival(state, promotionThreshold) {
   }
 }
 
-// kernel/dist/chunk-SFFQLR77.js
+// kernel/dist/chunk-7CXSJQJP.js
 var USER_VERBATIM_PROVENANCES = /* @__PURE__ */ new Set(["user-turn", "user-material"]);
 function isUserVerbatimProvenance(provenance) {
   return provenance !== void 0 && USER_VERBATIM_PROVENANCES.has(provenance);
@@ -645,14 +645,16 @@ function stripOrphanedToolResults(messages) {
 function stripOrphanedToolCalls(messages, isCompressTool) {
   const answeredCallIds = /* @__PURE__ */ new Set();
   const drop = /* @__PURE__ */ new Set();
+  let turnMovedOn = false;
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
     if (m.contentType === "tool-result") {
       if (m.toolCallId) answeredCallIds.add(m.toolCallId);
     } else if (m.contentType === "tool-call" && m.toolCallId) {
-      if (typeof m.toolName === "string" && isCompressTool(m.toolName)) continue;
-      if (!answeredCallIds.has(m.toolCallId)) drop.add(i);
+      const pendingCompress = !turnMovedOn && typeof m.toolName === "string" && isCompressTool(m.toolName);
+      if (!pendingCompress && !answeredCallIds.has(m.toolCallId)) drop.add(i);
     }
+    if (m.role !== "assistant") turnMovedOn = true;
   }
   return drop.size === 0 ? messages : messages.filter((_, i) => !drop.has(i));
 }
@@ -2584,6 +2586,19 @@ function earliestIndexOfIds(ids, indexByMessageId) {
   return earliest;
 }
 var TRUNCATION_MARKER = "[truncated for context space]";
+function isEmergencyClipOf(original, clipped) {
+  if (clipped.length >= original.length) return false;
+  const markerStart = clipped.indexOf(`
+
+...${TRUNCATION_MARKER} \u2014 original ~`);
+  if (markerStart <= 0) return false;
+  const markerEndToken = " tokens]...\n\n";
+  const markerEnd = clipped.indexOf(markerEndToken, markerStart);
+  if (markerEnd < 0) return false;
+  const head = clipped.slice(0, markerStart);
+  const tail = clipped.slice(markerEnd + markerEndToken.length);
+  return tail.length > 0 && original.startsWith(head) && original.endsWith(tail);
+}
 var DEFAULTS = {
   minOutputTokens: 1e3,
   keepPrefixChars: 2e3,
@@ -6165,7 +6180,16 @@ function createCore(ports = {}) {
         state.nudge.lastT1FirePending = void 0;
       }
       state.terminalStreak = 0;
-      state.emergencyTruncateLatch = void 0;
+      if (state.emergencyTruncateLatch?.length) {
+        const coveredIds = new Set(
+          state.blocks.filter((b) => b.active).flatMap((b) => b.effectiveMessageIds)
+        );
+        const keptLatch = state.emergencyTruncateLatch.filter((entry) => {
+          const rawId = state.messageRefs.byRef[entry.ref];
+          return entry.ref !== BLOCKED_REF && rawId !== void 0 && !coveredIds.has(rawId);
+        });
+        state.emergencyTruncateLatch = keptLatch.length > 0 ? keptLatch : void 0;
+      }
       state.renderDeferredRefs = void 0;
       state.viewLatches = void 0;
     }
@@ -6610,13 +6634,21 @@ var emergencyTruncateNode = {
     const usage = ctx.config.modelContextLimit > 0 ? ctx.tokenCount / ctx.config.modelContextLimit : 0;
     const prevStreak = io.state.terminalStreak ?? 0;
     const storedLatch = io.state.emergencyTruncateLatch ?? [];
-    const latch = storedLatch.filter((entry) => entry.ref !== BLOCKED_REF);
-    const liveRefs = /* @__PURE__ */ new Set();
+    const liveTextsByRef = /* @__PURE__ */ new Map();
     for (const m of ctx.ledgerView ?? io.messages) {
       const ref = io.state.messageRefs.byRaw[m.id];
-      if (ref !== void 0 && ref !== BLOCKED_REF) liveRefs.add(ref);
+      if (ref === void 0 || ref === BLOCKED_REF) continue;
+      const texts = liveTextsByRef.get(ref);
+      if (texts) texts.push(m.text ?? "");
+      else liveTextsByRef.set(ref, [m.text ?? ""]);
     }
-    const latchLive = latch.filter((e) => liveRefs.has(e.ref));
+    const latch = storedLatch.filter((entry) => {
+      const texts = liveTextsByRef.get(entry.ref);
+      return texts !== void 0 && texts.every(
+        (text) => text === entry.text || isEmergencyClipOf(text, entry.text)
+      );
+    });
+    const latchLive = latch;
     let messages = io.messages;
     let replaySaved = 0;
     if (latch.length > 0) {
@@ -7453,6 +7485,10 @@ function cloneState(state) {
     hiddenOrphanRefs: state.hiddenOrphanRefs ? [...state.hiddenOrphanRefs] : void 0,
     sweptOrphanCallIds: state.sweptOrphanCallIds ? [...state.sweptOrphanCallIds] : void 0,
     pendingOrphanSweepMinRef: state.pendingOrphanSweepMinRef,
+    // #8873: the truncation latch must survive the fold clone — dropping it
+    // here restored every unrelated clip after any successful fold, before
+    // the covered-only retirement in applyCompression could even see it.
+    emergencyTruncateLatch: state.emergencyTruncateLatch ? state.emergencyTruncateLatch.map((e) => ({ ref: e.ref, text: e.text })) : void 0,
     deadRefs: state.deadRefs ? [...state.deadRefs] : void 0,
     lastPassIds: state.lastPassIds ? [...state.lastPassIds] : void 0,
     // #4797: the one-time ledger-alignment gate must survive the fold clone
