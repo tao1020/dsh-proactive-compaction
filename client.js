@@ -1500,20 +1500,6 @@ window.__ModuleLoader__.load({
       }, nodes))
     }
 
-    function AcpInsightsIcon(props) {
-      var h = React.createElement
-      var size = props && typeof props.size === 'number' ? props.size : 17
-      return h('svg', {
-        width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
-        strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
-      },
-        h('path', { d: 'M3 3v18h18' }),
-        h('path', { d: 'M7 15l3.5-4 3.5 3 5-7' }),
-        h('circle', { cx: 7, cy: 15, r: 1.1, fill: 'currentColor', stroke: 'none' }),
-        h('circle', { cx: 14, cy: 14, r: 1.1, fill: 'currentColor', stroke: 'none' }),
-      )
-    }
-
     function AcpContextDashboard(props) {
       var h = React.createElement
       var t = props.t
@@ -1861,24 +1847,24 @@ window.__ModuleLoader__.load({
             return result.value
           })
       }
-      function MainDashboard() {
-        return React.createElement(AcpContextDashboard, { t: t, request: requestDashboard, sessionId: null })
+      function ContextDashboardTab(slotProps) {
+        var sessionId = slotProps && typeof slotProps.sessionId === 'string' ? slotProps.sessionId : null
+        return React.createElement(AcpContextDashboard, { t: t, request: requestDashboard, sessionId: sessionId })
       }
+      // Conversation-area top tab (same slot the upstream proxy plugin used for
+      // its Context tab): keeps the left sidebar lean. No separate sidebar
+      // entry and no standalone main page.
       ctx.effect(function () {
-        return ctx.slots.inject('sidebar.panellist', function () {
+        return ctx.slots.inject('conversation.view', function () {
           return ctx.slots.register({
-            name: 'sidebar.panellist',
-            id: 'dsh-proactive-compaction',
-            order: 9,
+            name: 'conversation.view',
+            id: 'acp-context-insights',
+            order: 40,
             label: function () { return t('dashNav') },
-          }, AcpInsightsIcon)
+            locale: NS,
+          }, ContextDashboardTab)
         })
-      }, NS + ':dashboard-sidebar')
-      ctx.effect(function () {
-        return ctx.slots.inject('main', function () {
-          return ctx.slots.register({ name: 'main', key: 'dsh-proactive-compaction' }, MainDashboard)
-        })
-      }, NS + ':dashboard-main')
+      }, NS + ':dashboard-context-tab')
     }
 
     exports.apply = apply;

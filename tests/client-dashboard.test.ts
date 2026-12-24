@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
 
-test('client bundle registers the Context insights sidebar entry and main page only', () => {
+test('client bundle registers the Context insights conversation tab only', () => {
   const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
   let definition: { id: string; factory: (require: (name: string) => unknown) => any } | undefined
   const sandbox = {
@@ -54,19 +54,17 @@ test('client bundle registers the Context insights sidebar entry and main page o
   mod.apply(ctx)
 
   const byName = new Map(registrations.map((entry) => [entry.options.name, entry]))
-  const sidebar = byName.get('sidebar.panellist')
-  const main = byName.get('main')
-  assert.ok(sidebar, 'sidebar.panellist entry registered')
-  assert.ok(main, 'main page registered')
-  assert.equal(byName.has('conversation.view'), false, 'no conversation tab (keeps the composer out of the Dashboard)')
-  assert.equal(sidebar!.options.id, 'dsh-proactive-compaction')
-  assert.equal((sidebar!.options as { order?: number }).order, 9)
-  assert.equal(sidebar!.options.label!(), 'dashNav')
-  assert.equal(main!.options.key, 'dsh-proactive-compaction')
+  const view = byName.get('conversation.view')
+  assert.ok(view, 'conversation.view tab registered')
+  assert.equal(byName.has('sidebar.panellist'), false, 'left sidebar entry removed')
+  assert.equal(byName.has('main'), false, 'standalone main page removed')
+  assert.equal(view!.options.id, 'acp-context-insights')
+  assert.equal(view!.options.label!(), 'dashNav')
 
-  // The main page can produce its initial loading view without touching a DOM.
-  const element = (main!.component as () => any)()
+  // The tab receives the sessionId slot prop and can render its initial loading view without a DOM.
+  const element = (view!.component as (props: unknown) => any)({ sessionId: 'session-test' })
   assert.equal(typeof element.type, 'function')
+  assert.equal(element.props.sessionId, 'session-test')
   const rendered = (element.type as (props: unknown) => any)(element.props)
   assert.equal(rendered.type, 'div')
   assert.equal(rendered.props.className, 'acp-dash')
