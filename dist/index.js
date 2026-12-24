@@ -344,7 +344,7 @@ function advanceSurvival(state, promotionThreshold) {
   }
 }
 
-// kernel/dist/chunk-FZOZ53CR.js
+// kernel/dist/chunk-SFFQLR77.js
 var USER_VERBATIM_PROVENANCES = /* @__PURE__ */ new Set(["user-turn", "user-material"]);
 function isUserVerbatimProvenance(provenance) {
   return provenance !== void 0 && USER_VERBATIM_PROVENANCES.has(provenance);
@@ -980,6 +980,39 @@ function lastUserAnchor(messages, covered, config) {
     return msg;
   }
   return void 0;
+}
+function activeTurnAnchorId(messages, covered, config) {
+  const invisible = (msg) => covered.has(msg.id) || msg.summaryOfBlockId !== void 0 || typeof msg.text === "string" && msg.text.startsWith(SUMMARY_HEADER) || virtualToolPathOf(msg, config) !== void 0;
+  let turnStart = -1;
+  let prevVisible = -1;
+  for (let i = 0; i < messages.length; i++) {
+    const msg = messages[i];
+    if (invisible(msg)) continue;
+    if (msg.role === "user") {
+      const pred = prevVisible >= 0 ? messages[prevVisible] : void 0;
+      if (pred === void 0 || pred.role !== "user" && pred.contentType !== "tool-call" && pred.contentType !== "tool-result") {
+        turnStart = i;
+      }
+    }
+    prevVisible = i;
+  }
+  if (turnStart < 0) return void 0;
+  let lastUser = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (!invisible(messages[i]) && messages[i].role === "user") {
+      lastUser = i;
+      break;
+    }
+  }
+  let working = false;
+  for (let i = lastUser + 1; i < messages.length; i++) {
+    if (!invisible(messages[i]) && messages[i].role !== "user") {
+      working = true;
+      break;
+    }
+  }
+  if (!working) return void 0;
+  return messages[turnStart].id;
 }
 function isMessageProtected(msg, config, failedToolCallIds) {
   if (config.isMessageProtected?.(msg)) return true;
@@ -5211,6 +5244,11 @@ function computeProtectedRefs(messages, state, config, countTokens = defaultCoun
       const ref = state.messageRefs.byRaw[anchor.id];
       if (ref && ref !== "BLOCKED") result.add(ref);
     }
+    const turnAnchorId = activeTurnAnchorId(messages, covered, config);
+    if (turnAnchorId !== void 0) {
+      const ref = state.messageRefs.byRaw[turnAnchorId];
+      if (ref && ref !== "BLOCKED") result.add(ref);
+    }
   }
   if (config.turnAligned === true) {
     const { anchors } = classifyTurnMessages(messages, covered, config, countTokens);
@@ -8070,7 +8108,7 @@ function stem(word) {
   return w;
 }
 var CJK = /[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]/;
-var LATIN_WORD = /[a-z][a-z0-9_]*[a-z0-9]|[a-z0-9]/g;
+var LATIN_WORD = /[a-z][a-z0-9_]*[a-z0-9]|[0-9]+(?:\.[0-9]+)?|[a-z0-9]/g;
 var cjkSegmenter = new Intl.Segmenter("zh", { granularity: "word" });
 function cjkRunTokens(segs) {
   const words = segs.filter((w) => w.length >= 2);
@@ -8321,7 +8359,8 @@ function searchBlocks(docs, query, options = {}) {
 }
 function makePreview(text, query, len) {
   if (!text) return "";
-  const terms = query.toLowerCase().trim().split(/\s+/).filter((t) => t.length > 1);
+  const words = query.toLowerCase().trim().split(/\s+/);
+  const terms = words.filter((t) => t.length > 1).concat(words.filter((t) => t.length === 1));
   if (terms.length === 0) return clampPrefix(text, len);
   const lower = text.toLowerCase();
   let hitIdx = -1;
