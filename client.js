@@ -1210,10 +1210,10 @@ window.__ModuleLoader__.load({
       // runs) and the section reads the thunk, which stays null until then.
       var inventory = null
       // NOTE: cordis does NOT imply the parent prefix — injecting
-      // `remote.pluginInventory` alone makes `remoteCtx.remote` throw. Both
+      // `remote:pluginInventory` alone makes `remoteCtx.remote` throw. Both
       // names are listed so the callback can use the same dotted access the
       // official inventory page uses.
-      ctx.inject(['remote', 'remote.pluginInventory'], function (remoteCtx) {
+      ctx.inject(['remote', 'remote:pluginInventory'], function (remoteCtx) {
         inventory = function () {
           return Promise.resolve().then(function () {
             return remoteCtx.remote.pluginInventory.list()

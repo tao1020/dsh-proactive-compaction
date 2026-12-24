@@ -4,7 +4,7 @@ A context-compaction backend for [DeepSeek Harness](https://github.com/deepseek-
 
 Forked early on from [ranxianglei/billion-context](https://github.com/ranxianglei/billion-context) and maintained independently here since: the compaction kernel [acp-kernel](https://github.com/ranxianglei/acp-kernel) is vendored as-is in `kernel/`, and the DeepSeek Harness adapter layer (`src/`) is original work in this repo.
 
-> Version 0.9.6, still under development; DeepSeek Harness itself is also in public beta. Not for production use — later versions may introduce breaking changes.
+> Version 0.9.7, still under development; DeepSeek Harness itself is also in public beta. Not for production use — later versions may introduce breaking changes.
 
 [中文](./README.md)
 
@@ -21,7 +21,7 @@ The one exception: when the provider explicitly reports that the context window 
 
 ## Install
 
-Requires Node >= 20. Verified on this machine with DSH 0.3.0-rc.1; earlier versions have not been verified here. The recommended way is the bundle, which needs no manual configuration:
+Requires Node >= 20. Verified on this machine with DSH 0.4.0-alpha.1; earlier DSH lines have not been verified here, and the peer range stays on `>=0.4.0-alpha.1 <0.5.0-0`. The recommended way is the bundle, which needs no manual configuration:
 
 ```bash
 dsh plugin --profile web add dsh-proactive-compaction
@@ -45,7 +45,7 @@ A plain `npm install dsh-proactive-compaction` installs the package without touc
 `dist/` is committed to the repo, so installing from a git source needs no build step:
 
 ```bash
-dsh plugin --profile web add github:JiewiW/dsh-proactive-compaction#v0.9.6
+dsh plugin --profile web add github:tao1020/dsh-proactive-compaction#v0.9.7
 ```
 
 Install prerequisites, custom composition lines, and verification steps are in [docs/INSTALL.md](docs/INSTALL.md).

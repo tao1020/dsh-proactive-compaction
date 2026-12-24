@@ -2,9 +2,12 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { Session } from '@deepseek-ai/dsh-session'
+import { Session } from './session.ts'
 import Tools from '@deepseek-ai/dsh-tools'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
+import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import AcpCompactionEngine, { resolveAcpConfig, type ForceCompressMode } from '../src/index.ts'
 import { appendUser, appendAssistant, appendToolCall, appendToolResult, appendTurn } from './helpers.ts'
@@ -64,11 +67,7 @@ interface ToolHarness {
   root: Context
   tools: {
     register: (definition: unknown) => () => void
-    resolve: (context: unknown) => Promise<{
-      dispose: () => void
-      view: (scope: unknown) => Map<string, unknown>
-    }>
-    view: (scope: unknown) => { visible: Map<string, unknown> }
+    getAll: () => readonly { name: string }[]
   }
   dispose: () => Promise<void>
 }
@@ -76,10 +75,16 @@ interface ToolHarness {
 /** Mount the host services this plugin actually talks to. */
 async function mountTools(): Promise<ToolHarness> {
   const root = new Context()
+  // DSH 0.4 inject chain: SessionProjectionRegistry → sessionData,
+  // SystemPrompt → sessionProjections, Tools → systemPrompt.
+  await root.plugin(MemorySessionDataService, {})
+  await root.plugin(SessionProjectionRegistry, {})
   await root.plugin(SystemPrompt, {})
   const fiber = root.plugin(Tools, {})
   await fiber
+  await root.plugin(NativeToolRegistry, {})
   const tools = root.get('tools') as unknown as ToolHarness['tools']
+  if (tools === undefined) throw new Error('DSH 0.4 ToolsService did not activate; check the inject chain')
   tools.register({
     name: 'bash',
     description: 'bash',
@@ -163,18 +168,10 @@ function forceInstructions(decision: StepDecision): string[] {
     .flatMap((m) => (m.content ?? []).filter((b) => b.type === 'text').map((b) => b.text ?? ''))
 }
 
-async function resolveToolNames(host: ToolHarness, agent: Agent): Promise<string[]> {
-  const controller = new AbortController()
-  const toolSet = await host.tools.resolve({
-    agent,
-    modelSelection: { provider: 'test-provider', model: 'test-model' },
-    signal: controller.signal,
-  })
-  try {
-    return [...toolSet.view(agent).keys()].sort()
-  } finally {
-    toolSet.dispose()
-  }
+async function resolveToolNames(host: ToolHarness, _agent: Agent): Promise<string[]> {
+  // DSH 0.4 removed ToolsService.resolve()/view(); the unscoped tools this
+  // test registers are read back through the root registry's getAll().
+  return host.tools.getAll().map((tool) => tool.name).sort()
 }
 
 const ALL_TOOLS = ['acp_status', 'bash', 'compress', 'decompress', 'search_context']

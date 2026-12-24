@@ -30,7 +30,7 @@ import z from '@deepseek-ai/schemastery'
 import { SettingsConflictError } from '@deepseek-ai/dsh-settings'
 import type { SettingsDescriptor, SettingsNamespace } from '@deepseek-ai/dsh-settings'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { Session } from '@deepseek-ai/dsh-session'
+import { Session } from './session.ts'
 import {
   ACP_SETTINGS_NAMESPACE,
   AcpPluginConfigSchema,

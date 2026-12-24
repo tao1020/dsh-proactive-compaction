@@ -21,7 +21,8 @@
 
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Session, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { Session } from './session.ts'
+import type { type SessionEvent } from '@deepseek-ai/dsh-session'
 import { assertReleasedEventPayload } from '@deepseek-ai/dsh-session-format-v0-to-v1'
 import { runCompactionTransaction, rebuildBlockLedger, readCompactionSummary } from '../src/region.ts'
 import {

@@ -66,7 +66,8 @@ const persistenceSkipReason =
   JsonlSessionPersistence === undefined
     ? 'released JSONL codec needs node:zlib zstd (Node >= 22.15); running on an older Node'
     : false
-import { Session, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { Session } from './session.ts'
+import type { type SessionEvent } from '@deepseek-ai/dsh-session'
 import { createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { compactCheckpointSource } from '@deepseek-ai/dsh-compaction'
 import { hideCompressToolPair, runCompactionTransaction } from '../src/region.ts'

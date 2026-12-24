@@ -7,7 +7,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
-import { Session } from '@deepseek-ai/dsh-session'
+import { Session } from './session.ts'
 import { createInitialState, type CompressionState } from 'acp-kernel'
 import AcpCompactionEngine from '../src/index.ts'
 import { encodeAcpBlockLedger } from '../src/block-ledger.ts'

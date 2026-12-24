@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { Session } from '@deepseek-ai/dsh-session'
+import { Session } from './session.ts'
 import AcpCompactionEngine from '../src/index.ts'
 import { DEFAULT_CONTEXT_WINDOW, detectContextWindow, liveRoute, probeModelWindow, projectedContextWindow } from '../src/window.ts'
 

@@ -4,7 +4,7 @@
 
 早期 fork 自 [ranxianglei/billion-context](https://github.com/ranxianglei/billion-context)，此后由本仓独立维护：压缩内核 [acp-kernel](https://github.com/ranxianglei/acp-kernel) 原样内置在 `kernel/`，DeepSeek Harness 适配层（`src/`）为原创。
 
-> 当前版本 0.9.6，仍在开发中；DeepSeek Harness 自身也处于公开测试版。请勿用于生产环境，后续版本可能有破坏性变更。
+> 当前版本 0.9.7，仍在开发中；DeepSeek Harness 自身也处于公开测试版。请勿用于生产环境，后续版本可能有破坏性变更。
 
 [English](./README.en.md)
 
@@ -21,7 +21,7 @@ DeepSeek Harness 自带的 `compaction-basic` 在用量到阈值时自动生成�
 
 ## 安装
 
-需要 Node >= 20。适配 DSH 0.3.0-rc.1（本机验证可用）；更早的版本没有在本机验证过。推荐用 bundle 安装，装完不用手工配置：
+需要 Node >= 20。适配 DSH 0.4.0-alpha.1（本机验证可用）；更早的 DSH 线没有在本机验证过，peer 范围只开 `>=0.4.0-alpha.1 <0.5.0-0`。推荐用 bundle 安装，装完不用手工配置：
 
 ```bash
 dsh plugin --profile web add dsh-proactive-compaction
@@ -45,7 +45,7 @@ dsh plugin --profile web add dsh-proactive-compaction
 `dist/` 已提交到仓库，从 git 源安装不需要构建：
 
 ```bash
-dsh plugin --profile web add github:JiewiW/dsh-proactive-compaction#v0.9.6
+dsh plugin --profile web add github:tao1020/dsh-proactive-compaction#v0.9.7
 ```
 
 安装前提、自定义组合行和验证步骤见 [docs/INSTALL.md](docs/INSTALL.md)。

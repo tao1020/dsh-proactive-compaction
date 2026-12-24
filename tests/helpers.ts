@@ -3,7 +3,7 @@
  * Uses the public `Session.create` API (no DSH runtime needed).
  */
 
-import { Session } from '@deepseek-ai/dsh-session'
+import { Session } from './session.ts'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 
 /** One message template: long enough to pass acp-kernel's 5000-char threshold. */

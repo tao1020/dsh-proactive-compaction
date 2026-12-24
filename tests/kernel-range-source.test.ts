@@ -20,7 +20,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createCore, type CompressionCore } from 'acp-kernel'
-import { Session } from '@deepseek-ai/dsh-session'
+import { Session } from './session.ts'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { buildCompressibleSeqRanges, runCompactionTransaction, shadowedSeqsOf, type KernelRangeView } from '../src/region.ts'
 import { allLogMessages, isRealUserTurn } from '../src/messages.ts'

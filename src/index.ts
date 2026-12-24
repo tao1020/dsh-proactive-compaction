@@ -391,7 +391,7 @@ export function resolveAcpConfig(config: Partial<AcpConfig> = {}): AcpConfig {
   }
   // Write the validated value BACK: an explicit `maxOverflowRetries: undefined`
   // in a Partial config survives the `{ ...DEFAULT_CONFIG, ...config }` spread
-  // as `undefined`, and the request-error listener must never read that as
+  // as `undefined`, and the request-finish listener must never read that as
   // "budget 0" (recovery silently disabled while the config says default).
   return { ...resolved, maxOverflowRetries }
 }
@@ -1117,7 +1117,7 @@ export class AcpCompactionEngine extends CompactionEngine {
     })
     // ── Context-overflow recovery (M5) ─────────────────────────────────
     // The seam rethrows a failed request unless a listener answers
-    // `agent/request-error` with `{ kind: 'retry' }` (dsh-agent-loop), and
+    // `agent/request-finish` with `{ kind: 'retry' }` (dsh-agent-loop 0.4+), and
     // docs/dsh-porting-verification.md (architecture fact 2) says the ACP
     // engine should copy compaction-basic's two automatic listeners. The
     // pressure half is deliberately NOT copied — ACP stays model-driven, the
@@ -1137,8 +1137,12 @@ export class AcpCompactionEngine extends CompactionEngine {
       // open turn changes (see the forceCompress block at the top of the pre-step
       // listener), or early on a successful compress via session/event.
     })
-    ctx.on('agent/request-error', async ({ agent, failure, signal }, next) => {
-      if (failure.code !== CONTEXT_WINDOW_EXCEEDED_CODE || signal.aborted) return next()
+    ctx.on('agent/request-finish', async ({ agent, reason, signal }, next) => {
+      // DSH 0.4 replaced agent/request-error with agent/request-finish, which
+      // fires after every attempt. Only provider-confirmed failures are ours;
+      // successful stops (stop / tool-calls / max-tokens) delegate untouched.
+      if (reason.kind !== 'error' && reason.kind !== 'aborted') return next()
+      if (reason.failure.code !== CONTEXT_WINDOW_EXCEEDED_CODE || signal.aborted) return next()
       this.overflowSessions.set(agent.session, agent)
       const retries = this.overflowRetries.get(agent) ?? 0
       // `resolveAcpConfig` normalizes the value, so this fallback only guards a

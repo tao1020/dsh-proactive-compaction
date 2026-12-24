@@ -19,7 +19,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Session } from '@deepseek-ai/dsh-session'
+import { Session } from './session.ts'
 import { runCompactionTransaction, readCompactionSummary, verifiedReadingsOf, type CompactionTransactionInput } from '../src/region.ts'
 import { compressParameters } from '../src/tools.ts'
 import { buildNudgeText } from '../src/nudge.ts'

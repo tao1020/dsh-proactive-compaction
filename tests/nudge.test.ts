@@ -9,7 +9,7 @@ import { buildNudge, buildNudgeText, computeSurfaceBreakdown, rangeTable, resolv
 import { makeTools, type ToolEnvironment } from '../src/tools.ts'
 import { rebuildBlockLedger, runCompactionTransaction } from '../src/region.ts'
 import { allLogMessages, eventsToCoreMessages, surfaceEventsOf } from '../src/messages.ts'
-import { Session } from '@deepseek-ai/dsh-session'
+import { Session } from './session.ts'
 import { appendToolCall, appendToolResult, appendTurn, appendUser, buildTextSession, longText, wholeSurfaceRangeView } from './helpers.ts'
 
 function fakeAgent(session: import('@deepseek-ai/dsh-session').Session): Agent {

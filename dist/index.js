@@ -12803,8 +12803,9 @@ var AcpCompactionEngine = class extends CompactionEngine {
       this.overflowRetries.delete(agent);
       this.overflowSessions.delete(agent.session);
     });
-    ctx.on("agent/request-error", async ({ agent, failure, signal }, next) => {
-      if (failure.code !== CONTEXT_WINDOW_EXCEEDED_CODE || signal.aborted) return next();
+    ctx.on("agent/request-finish", async ({ agent, reason, signal }, next) => {
+      if (reason.kind !== "error" && reason.kind !== "aborted") return next();
+      if (reason.failure.code !== CONTEXT_WINDOW_EXCEEDED_CODE || signal.aborted) return next();
       this.overflowSessions.set(agent.session, agent);
       const retries = this.overflowRetries.get(agent) ?? 0;
       const max = this.config.maxOverflowRetries ?? 1;

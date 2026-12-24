@@ -31,7 +31,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createCore, type CompressionCore } from 'acp-kernel'
-import { Session } from '@deepseek-ai/dsh-session'
+import { Session } from './session.ts'
 import { allLogMessages, eventsToCoreMessages, isCheckpointNode } from '../src/messages.ts'
 import { kernelConfigFor } from '../src/config.ts'
 import { AcpStateStore } from '../src/state.ts'

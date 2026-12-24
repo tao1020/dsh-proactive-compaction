@@ -2,6 +2,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import { SystemPrompt } from '@deepseek-ai/dsh-system-prompt'
+import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import AcpCompactionEngine, { AcpCompactionEngine as Named } from '../src/index.ts'
 import { ACP_SYSTEM_PROMPT } from '../src/system-prompt.ts'
 import { eventsToCoreMessages, projectEvent } from '../src/messages.ts'
@@ -155,6 +157,7 @@ test('M1: tool/result preceding its assistant tool-call still resolves the name 
 // the service appears later.
 test('M4: ACP system prompt section registers when systemPrompt service appears after engine', async () => {
   const ctx = new Context()
+  await ctx.plugin(MemorySessionDataService, {})
   // Mount the engine FIRST — systemPrompt is not yet available, so the retry
   // listener is registered in the else branch.
   ctx.plugin(AcpCompactionEngine as never)
@@ -167,7 +170,9 @@ test('M4: ACP system prompt section registers when systemPrompt service appears 
 
   // Now mount the systemPrompt service — this should trigger internal/service
   // and the retry listener should register the ACP section.
-  ctx.plugin(SystemPrompt, {})
+  // DSH 0.4 SystemPrompt injects sessionProjections, so satisfy its chain.
+  await ctx.plugin(SessionProjectionRegistry, {})
+  await ctx.plugin(SystemPrompt, {})
   await new Promise((resolve) => setTimeout(resolve, 20))
 
   // Verify the section is registered by assembling the prompt.

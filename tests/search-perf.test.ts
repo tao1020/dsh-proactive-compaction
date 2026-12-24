@@ -10,7 +10,8 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Session, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { Session } from './session.ts'
+import type { type SessionEvent } from '@deepseek-ai/dsh-session'
 import { createUserMessage, createAssistantMessage } from '@deepseek-ai/dsh-llm'
 import { rebuildBlockLedger, runCompactionTransaction } from '../src/region.ts'
 import { buildSearchDocs } from '../src/tools.ts'

@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { Session } from '@deepseek-ai/dsh-session'
+import { Session } from './session.ts'
 import AcpCompactionEngine, { AcpCompactionEngine as Named, resolveAcpConfig } from '../src/index.ts'
 import { rebuildBlockLedger } from '../src/region.ts'
 import { SUMMARY_FRAME_PREFIX, eventsToCoreMessages, surfaceEventsOf } from '../src/messages.ts'
@@ -11,7 +11,7 @@ import { buildTextSession, appendUser, appendAssistant, longText } from './helpe
 
 /**
  * M5 — the automatic trigger half that compaction-basic has and ACP was
- * missing: `agent/request-error` context-overflow recovery
+ * missing: `agent/request-finish` context-overflow recovery
  * (docs/dsh-porting-verification.md, architecture fact 2). ACP stays
  * model-driven for pressure — the pre-step listener only nudges — but a
  * provider-confirmed CONTEXT_WINDOW_EXCEEDED is the ONE automatic action:
@@ -37,16 +37,19 @@ function fakeAgent(session: Session, ctx: Context): Agent {
   } as unknown as Agent
 }
 
-/** Dispatch one request-error through the same bus the loop uses. */
-function requestError(
+/** Dispatch one request-finish through the same bus the loop uses (DSH 0.4). */
+function requestFinish(
   ctx: Context,
   agent: Agent,
   failure: { code: string; message: string },
   signal: AbortSignal = new AbortController().signal,
 ): Promise<{ kind: 'retry' } | undefined> {
+  const reason = signal.aborted
+    ? ({ kind: 'aborted', failure } as const)
+    : ({ kind: 'error', failure } as const)
   return ctx.waterfall(
-    'agent/request-error',
-    { agent, turn: 1, step: 1, provider: 'test-provider', failure, retryPolicy: undefined, signal },
+    'agent/request-finish',
+    { agent, turn: 1, step: 1, reason, signal },
     () => Promise.resolve(undefined),
   )
 }
@@ -57,11 +60,11 @@ function compactionSummaryCount(session: Session): number {
   return sessionEventsOf(session).filter((event) => event.type === 'compaction/summary').length
 }
 
-test('M5: request-error listener delegates non-overflow failures (error preserved)', async () => {
+test('M5: request-finish listener delegates non-overflow failures (error preserved)', async () => {
   const ctx = new Context()
   const engine = new Named(ctx, { modelContextLimit: 100000, userVerbatimKeep: 1, coreOverrides: { userVerbatimKeep: 1 } })
   const session = buildTextSession(30)
-  const action = await requestError(ctx, fakeAgent(session, ctx), { code: 'RATE_LIMITED', message: 'slow down' })
+  const action = await requestFinish(ctx, fakeAgent(session, ctx), { code: 'RATE_LIMITED', message: 'slow down' })
   assert.equal(action, undefined, 'a non-overflow failure must pass through to the default')
   assert.equal(compactionSummaryCount(session), 0, 'no compaction for a non-overflow failure')
   void engine
@@ -77,7 +80,7 @@ test('M5: nothing eligible to compact → error preserved without a phantom bloc
   // Every message sits inside the protected recent tail, so no eligible range
   // exists — the listener must hand the error back untouched.
   const session = buildTextSession(4)
-  const action = await requestError(ctx, fakeAgent(session, ctx), OVERFLOW)
+  const action = await requestFinish(ctx, fakeAgent(session, ctx), OVERFLOW)
   assert.equal(action, undefined, 'no eligible range → the original error is preserved')
   assert.equal(compactionSummaryCount(session), 0, 'no phantom compaction')
 })
@@ -88,7 +91,7 @@ test('M5: aborted turn never compacts', async () => {
   const session = buildTextSession(30)
   const controller = new AbortController()
   controller.abort()
-  const action = await requestError(ctx, fakeAgent(session, ctx), OVERFLOW, controller.signal)
+  const action = await requestFinish(ctx, fakeAgent(session, ctx), OVERFLOW, controller.signal)
   assert.equal(action, undefined, 'aborted turn → no retry')
   assert.equal(compactionSummaryCount(session), 0)
 })
@@ -97,7 +100,7 @@ test('M5: maxOverflowRetries 0 disables the automatic recovery', async () => {
   const ctx = new Context()
   const engine = new Named(ctx, { modelContextLimit: 100000, maxOverflowRetries: 0 })
   const session = buildTextSession(30)
-  const action = await requestError(ctx, fakeAgent(session, ctx), OVERFLOW)
+  const action = await requestFinish(ctx, fakeAgent(session, ctx), OVERFLOW)
   assert.equal(action, undefined, 'explicit zero budget → error preserved')
   assert.equal(compactionSummaryCount(session), 0)
 })
@@ -106,6 +109,5 @@ test('M5: invalid maxOverflowRetries fails engine construction loudly', () => {
   assert.throws(() => new Named(new Context(), { maxOverflowRetries: -1 }), /maxOverflowRetries must be a non-negative integer/)
   assert.throws(() => new Named(new Context(), { maxOverflowRetries: 1.5 }), /maxOverflowRetries must be a non-negative integer/)
 })
-
 
 

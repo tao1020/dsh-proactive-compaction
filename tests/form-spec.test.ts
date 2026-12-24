@@ -28,7 +28,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
-import { Session } from '@deepseek-ai/dsh-session'
+import { Session } from './session.ts'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { Agent, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { createCore } from 'acp-kernel'

@@ -37,9 +37,11 @@ import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import { SessionProjectionRegistry } from '@deepseek-ai/dsh-session-projection'
 import { TokenMeter } from '@deepseek-ai/dsh-token-meter'
+import { MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import { createCore, defaultCountTokens, type CompressionCore } from 'acp-kernel'
-import { Session, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { Session } from './session.ts'
+import type { type SessionEvent } from '@deepseek-ai/dsh-session'
 import { createUserMessage, createAssistantMessage } from '@deepseek-ai/dsh-llm'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -88,8 +90,9 @@ function buildCjkPairSession(pairs: number): Session {
 /** Host machinery: real TokenMeter + SessionProjectionRegistry (breakdown projection included). */
 async function makeHosted(): Promise<{ ctx: Context; meter: TokenMeter; env: ToolEnvironment }> {
   const ctx = new Context()
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(TokenMeter)
+  await ctx.plugin(MemorySessionDataService, {})
+  await ctx.plugin(SessionProjectionRegistry, {})
+  await ctx.plugin(TokenMeter, {})
   const env: ToolEnvironment = {
     kernel: createCore({}) as CompressionCore,
     store: new AcpStateStore(),
