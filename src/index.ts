@@ -62,6 +62,7 @@ import { allLogMessages, extractEventText, isAmbientRow, overflowMarkerSummary, 
 import { eventAtOf, sessionEventsOf } from './session-events.ts'
 import { ambientIdentityOf, composeAmbientFrame, renderAmbientBody, type AmbientJobRegistry } from './ambient.ts'
 import { shadowedTokensViaMeter } from './host-tokens.ts'
+import { collectDashboardSnapshot, registerDashboardRpc, type DashboardSnapshot } from './dashboard.ts'
 import { DEFAULT_AMBIENT_MAX_CHARS, kernelConfigFor, type AmbientConfig } from './config.ts'
 import { isPluginWrittenCompaction } from './block-ledger.ts'
 import {
@@ -1216,6 +1217,8 @@ export class AcpCompactionEngine extends CompactionEngine {
         if (name === 'systemPrompt') registerSystemPrompt()
       })
     }
+    // Local-only Context Insights Dashboard RPC (owner-only; no model calls).
+    registerDashboardRpc(ctx, this)
   }
 
   /**
@@ -1261,6 +1264,11 @@ export class AcpCompactionEngine extends CompactionEngine {
       const jobs = registry.list(agent.session.id)
       return renderAmbientBody(jobs, { maxChars: this.ambientMaxChars })
     }
+  }
+
+  /** Read-only structured snapshot for the local Context Insights Dashboard. */
+  async dashboardSnapshot(sessionId?: string): Promise<DashboardSnapshot> {
+    return await collectDashboardSnapshot(this.ctx, this.env, sessionId)
   }
 
   async windowFor(agent: Agent): Promise<AcpWindow> {

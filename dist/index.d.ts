@@ -34,6 +34,7 @@ import { AcpStateStore } from './state.ts';
 import { type ToolEnvironment } from './tools.ts';
 import { type AcpPrompts, type ResolvedPrompts } from './prompts.ts';
 import { type AcpWindow } from './window.ts';
+import { type DashboardSnapshot } from './dashboard.ts';
 import { type AmbientConfig } from './config.ts';
 import { type SettingsCommandSurface } from './settings.ts';
 import { type PresetName } from './presets.ts';
@@ -343,6 +344,8 @@ export declare class AcpCompactionEngine extends CompactionEngine {
      * `list`, or when the ledger has nothing to say — see renderAmbientBody.
      */
     private jobLedgerProvider;
+    /** Read-only structured snapshot for the local Context Insights Dashboard. */
+    dashboardSnapshot(sessionId?: string): Promise<DashboardSnapshot>;
     windowFor(agent: Agent): Promise<AcpWindow>;
     /**
      * Diff handler for runtime settings changes: drop the window cache when a

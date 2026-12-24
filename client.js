@@ -110,6 +110,56 @@ window.__ModuleLoader__.load({
       paramOrderError: '没有保存成功：起步线要小于上限线，上限线要小于紧急线，请改好再试。',
       paramNumberError: '请输入 0 到 1 之间的数字。',
       paramIntError: '请输入大于等于 1 的整数。',
+
+      // Context insights dashboard
+      dashNav: '上下文洞察',
+      dashTitle: '上下文洞察',
+      dashSub: '本地只读视图 · 不调用模型、不消耗 Token',
+      dashRefresh: '刷新',
+      dashLoading: '加载中…',
+      dashError: '读取失败：',
+      dashRetry: '重试',
+      dashNoSessions: '暂无活动会话。发一条消息后再打开这里。',
+      dashNoAgent: '当前会话没有活动 Agent，只显示历史用量和压缩块。',
+      dashSession: '会话',
+      dashCardContext: '当前上下文',
+      dashCardBlock: '活跃压缩块',
+      dashCardSaved: '已回收',
+      dashCardCache: '缓存命中率',
+      dashCardWindow: '窗口上限',
+      dashUsed: '已用 {pct} · 可用 {limit}',
+      dashSavedNote: '压缩块回收的输入 Token',
+      dashCacheNote: '最近一次请求 · 均值 {avg}',
+      dashWindowNote: '原始 {raw} · 预留输出 {reserved}',
+      dashChartTitle: '上下文大小轨迹',
+      dashChartNote: '每次模型请求的输入 Token（未缓存 + 缓存读取/写入）',
+      dashChartFooter: '{n} 次请求 · 峰值 {peak} · 最近 {latest}',
+      dashChartEmpty: '还没有请求用量数据；发送一条消息后就会出现曲线。',
+      dashChartCacheTitle: '缓存命中率',
+      dashChartCacheNote: '每次请求的 cacheRead / 总输入',
+      dashThresholdMin: '起步',
+      dashThresholdMax: '强提醒',
+      dashThresholdEmergency: '紧急',
+      dashCompactionMark: '压缩发生（seq {seq}）',
+      dashCompactionShort: '压缩',
+      dashBreakdownTitle: '当前上下文组成',
+      dashBreakdownTotal: '可见总计 {total}',
+      dashSystem: '规则/系统',
+      dashTool: '工具输出',
+      dashText: '对话文本',
+      dashCode: '代码',
+      dashSummaries: '摘要',
+      dashBreakdownEmpty: '暂无上下文分解（需要活动的 Agent）。',
+      dashBlocksTitle: '活跃压缩块',
+      dashBlocksEmpty: '暂无活跃压缩块。',
+      dashColBlock: '块',
+      dashColTier: '层级',
+      dashColSize: '原 → 摘要',
+      dashColSaved: '回收',
+      dashColMsgs: '消息',
+      dashColTopic: '主题',
+      dashRetired: '已退休',
+      dashLocalNote: '纯本地计算 · 不调用模型 · 不向对话写入任何内容',
     };
 
     var en = {
@@ -183,6 +233,56 @@ window.__ModuleLoader__.load({
       paramOrderError: 'Not saved: first line must be below strong line, and strong line below urgent line. Please fix and retry.',
       paramNumberError: 'Enter a number between 0 and 1.',
       paramIntError: 'Enter a whole number of 1 or more.',
+
+      // Context insights dashboard
+      dashNav: 'Context insights',
+      dashTitle: 'Context insights',
+      dashSub: 'Local read-only view · no model calls, no token cost',
+      dashRefresh: 'Refresh',
+      dashLoading: 'Loading…',
+      dashError: 'Read failed: ',
+      dashRetry: 'Retry',
+      dashNoSessions: 'No active sessions. Send a message, then come back here.',
+      dashNoAgent: 'This session has no live Agent; showing history and compressed blocks only.',
+      dashSession: 'Session',
+      dashCardContext: 'Current context',
+      dashCardBlock: 'Active blocks',
+      dashCardSaved: 'Reclaimed',
+      dashCardCache: 'Cache hit',
+      dashCardWindow: 'Window limit',
+      dashUsed: '{pct} used · {limit} usable',
+      dashSavedNote: 'Input tokens reclaimed by blocks',
+      dashCacheNote: 'Latest request · avg {avg}',
+      dashWindowNote: 'raw {raw} · output reserved {reserved}',
+      dashChartTitle: 'Context size trajectory',
+      dashChartNote: 'Input tokens per model request (uncached + cache read/write)',
+      dashChartFooter: '{n} requests · peak {peak} · latest {latest}',
+      dashChartEmpty: 'No usage points yet; send a message and the curve will appear.',
+      dashChartCacheTitle: 'Cache hit rate',
+      dashChartCacheNote: 'cacheRead / total input per request',
+      dashThresholdMin: 'first',
+      dashThresholdMax: 'strong',
+      dashThresholdEmergency: 'urgent',
+      dashCompactionMark: 'Compaction (seq {seq})',
+      dashCompactionShort: 'compaction',
+      dashBreakdownTitle: 'Current context composition',
+      dashBreakdownTotal: 'visible total {total}',
+      dashSystem: 'system',
+      dashTool: 'tool output',
+      dashText: 'conversation text',
+      dashCode: 'code',
+      dashSummaries: 'summaries',
+      dashBreakdownEmpty: 'No breakdown yet (needs a live Agent).',
+      dashBlocksTitle: 'Active compressed blocks',
+      dashBlocksEmpty: 'No active compressed blocks yet.',
+      dashColBlock: 'Block',
+      dashColTier: 'Tier',
+      dashColSize: 'Original → summary',
+      dashColSaved: 'Reclaimed',
+      dashColMsgs: 'Msgs',
+      dashColTopic: 'Topic',
+      dashRetired: 'retired',
+      dashLocalNote: 'Computed locally · no model calls · writes nothing to the conversation',
     };
 
     var s = {
@@ -1198,6 +1298,489 @@ window.__ModuleLoader__.load({
       return React.createElement('div', { style: s.section }, body);
     }
 
+    // ── Context Insights dashboard (local read-only view) ────────────────
+    // Renders only values delivered by the host RPC; no model call, no
+    // conversation write, no session-event subscribes on the client.
+
+    var ACP_DASH_CSS = [
+      '.acp-dash{width:100%;height:100%;max-height:100%;overflow:auto;box-sizing:border-box;padding:clamp(14px,2.2vw,28px);display:flex;flex-direction:column;gap:14px;color:var(--dsw-alias-label-primary,CanvasText);font-variant-numeric:tabular-nums}',
+      '.acp-dash *{box-sizing:border-box}',
+      '.acp-dash-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}',
+      '.acp-dash h1{font-size:1.35rem;line-height:1.25;margin:0;letter-spacing:-.02em;font-weight:650}',
+      '.acp-sub{font-size:.8rem;line-height:1.4;color:var(--dsw-alias-label-secondary,var(--dsw-alias-label-tertiary,inherit))}',
+      '.acp-dash-top .acp-sub{margin-top:4px}',
+      '.acp-dash-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}',
+      '.acp-btn{font:inherit;font-size:.82rem;min-height:2rem;padding:0 10px;border-radius:8px;border:1px solid var(--dsw-alias-border-l2,currentColor);background:var(--dsw-alias-bg-base,transparent);color:inherit;cursor:pointer;white-space:nowrap}',
+      '.acp-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12))}',
+      '.acp-btn:disabled{opacity:.6;cursor:default}',
+      '.acp-select{font:inherit;font-size:.82rem;min-height:2rem;max-width:280px;min-width:0;padding:0 8px;border-radius:8px;border:1px solid var(--dsw-alias-border-l2,currentColor);background:var(--dsw-alias-bg-base,transparent);color:inherit}',
+      '.acp-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:10px}',
+      '.acp-card,.acp-panel{border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.3));border-radius:12px;background:color-mix(in srgb,currentColor 3%,transparent);min-width:0}',
+      '.acp-card{padding:12px 14px}',
+      '.acp-label{font-size:.76rem;line-height:1.3;color:var(--dsw-alias-label-secondary,inherit);margin-bottom:5px}',
+      '.acp-value{font-size:1.3rem;font-weight:650;line-height:1.25;overflow-wrap:anywhere}',
+      '.acp-note{font-size:.74rem;line-height:1.4;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary,inherit));margin-top:5px;overflow-wrap:anywhere}',
+      '.acp-progress{height:6px;border-radius:999px;background:color-mix(in srgb,currentColor 10%,transparent);margin-top:8px;overflow:hidden}',
+      '.acp-progress>span{display:block;height:100%;border-radius:inherit;background:var(--dsw-alias-state-business-primary,currentColor);max-width:100%}',
+      '.acp-panel{padding:12px 14px;display:flex;flex-direction:column;gap:8px}',
+      '.acp-panel-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}',
+      '.acp-panel h2{font-size:.95rem;line-height:1.3;margin:0;font-weight:650}',
+      '.acp-chart{width:100%;min-width:0;color:var(--dsw-alias-label-primary,CanvasText)}',
+      '.acp-chart svg{display:block;width:100%;height:auto;overflow:visible}',
+      '.acp-chart-empty,.acp-empty{font-size:.84rem;line-height:1.5;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary,inherit));padding:18px 12px;text-align:center;border:1px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.3));border-radius:10px}',
+      '.acp-chart-meta{font-size:.75rem;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary,inherit))}',
+      '.acp-stack{display:flex;width:100%;height:14px;border-radius:999px;overflow:hidden;background:color-mix(in srgb,currentColor 8%,transparent)}',
+      '.acp-stack>span{display:block;height:100%;min-width:2px}',
+      '.acp-legend{display:flex;flex-wrap:wrap;gap:8px 14px;font-size:.78rem;color:var(--dsw-alias-label-secondary,inherit)}',
+      '.acp-legend-item{display:inline-flex;align-items:center;gap:5px;min-width:0}',
+      '.acp-swatch{width:9px;height:9px;border-radius:3px;flex:none}',
+      '.acp-table-wrap{width:100%;overflow-x:auto}',
+      '.acp-table{width:100%;border-collapse:collapse;font-size:.8rem}',
+      '.acp-table th{font-weight:550;text-align:left;color:var(--dsw-alias-label-secondary,inherit);white-space:nowrap;padding:5px 8px;border-bottom:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.3))}',
+      '.acp-table td{text-align:left;vertical-align:top;padding:6px 8px;border-bottom:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,.18));overflow-wrap:anywhere}',
+      '.acp-table tr:last-child td{border-bottom:none}',
+      '.acp-mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:nowrap}',
+      '.acp-notice{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:.82rem;line-height:1.4;padding:8px 12px;border-radius:9px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.3))}',
+      '.acp-error{color:var(--dsw-alias-state-error-primary,var(--dsw-alias-label-primary));border-color:var(--dsw-alias-state-error-primary,var(--dsw-alias-border-l2))}',
+      '.acp-local-note{font-size:.74rem;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary,inherit));text-align:center;padding:2px 0 4px}',
+    ].join('\n')
+
+    function acpPositive(v) {
+      return typeof v === 'number' && isFinite(v) && v > 0 ? v : 0
+    }
+
+    function acpFmtTokens(v) {
+      var n = typeof v === 'number' && isFinite(v) ? v : 0
+      if (n >= 1000000) return (n / 1000000).toFixed(n >= 10000000 ? 1 : 2) + 'M'
+      if (n >= 1000) return (n / 1000).toFixed(n >= 100000 ? 0 : 1) + 'K'
+      return String(Math.round(n))
+    }
+
+    function acpFmtPct(v, digits) {
+      if (typeof v !== 'number' || !isFinite(v)) return '—'
+      return v.toFixed(digits == null ? 1 : digits) + '%'
+    }
+
+    function acpClock(ms) {
+      if (typeof ms !== 'number' || !isFinite(ms) || ms <= 0) return '—'
+      try {
+        return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      } catch (err) {
+        return '—'
+      }
+    }
+
+    function AcpLineChart(props) {
+      var h = React.createElement
+      var pts = Array.isArray(props.points) ? props.points : []
+      var valueKey = props.valueKey
+      if (pts.length === 0) return h('div', { className: 'acp-chart-empty' }, props.emptyText || '—')
+      var isCache = props.kind === 'cache'
+      var W = 760
+      var H = 238
+      var padL = 54
+      var padR = 14
+      var padT = 18
+      var padB = 26
+      var plotW = W - padL - padR
+      var plotH = H - padT - padB
+      var n = pts.length
+      var maxVal = 0
+      var i
+      for (i = 0; i < n; i += 1) {
+        var candidate = pts[i][valueKey]
+        if (typeof candidate === 'number' && isFinite(candidate) && candidate > maxVal) maxVal = candidate
+      }
+      var limit = !isCache && typeof props.limit === 'number' && isFinite(props.limit) && props.limit > 0 ? props.limit : 0
+      var yMax = isCache ? 100 : Math.max(limit, maxVal * 1.06, 1)
+      var xOf = function (idx) { return padL + (n <= 1 ? plotW / 2 : (idx / (n - 1)) * plotW) }
+      var yOf = function (value) {
+        var clamped = Math.max(0, Math.min(yMax, value))
+        return padT + plotH * (1 - clamped / yMax)
+      }
+      var nodes = []
+      var ticks = 4
+      for (i = 0; i <= ticks; i += 1) {
+        var frac = i / ticks
+        var tickVal = yMax * frac
+        var ty = yOf(tickVal)
+        nodes.push(h('line', {
+          key: 'grid-' + i, x1: padL, x2: W - padR, y1: ty, y2: ty,
+          stroke: 'currentColor', strokeOpacity: i === 0 ? 0.25 : 0.11, strokeWidth: 1,
+        }))
+        nodes.push(h('text', {
+          key: 'grid-label-' + i, x: padL - 8, y: ty + 3, textAnchor: 'end',
+          fontSize: 10, fill: 'currentColor', fillOpacity: 0.62,
+        }, isCache ? Math.round(tickVal) + '%' : acpFmtTokens(tickVal)))
+      }
+      if (!isCache && limit > 0) {
+        var limitY = yOf(limit)
+        nodes.push(h('line', {
+          key: 'window-line', x1: padL, x2: W - padR, y1: limitY, y2: limitY,
+          stroke: 'currentColor', strokeOpacity: 0.32, strokeWidth: 1, strokeDasharray: '5 4',
+        }))
+        nodes.push(h('text', {
+          key: 'window-label', x: padL + 4, y: Math.max(padT + 10, limitY - 4),
+          fontSize: 10, fill: 'currentColor', fillOpacity: 0.58,
+        }, (props.windowLabel || '') + ' ' + acpFmtTokens(limit)))
+      }
+      if (!isCache && Array.isArray(props.thresholds)) {
+        for (i = 0; i < props.thresholds.length; i += 1) {
+          var th = props.thresholds[i]
+          if (!th || typeof th.pct !== 'number' || !isFinite(th.pct) || th.pct <= 0 || limit <= 0) continue
+          var thVal = th.pct * limit
+          if (thVal <= 0 || thVal > yMax) continue
+          var thY = yOf(thVal)
+          nodes.push(h('line', {
+            key: 'threshold-' + i, x1: padL, x2: W - padR, y1: thY, y2: thY,
+            stroke: th.color || '#e7a33e', strokeOpacity: 0.55, strokeWidth: 1, strokeDasharray: '3 4',
+          }))
+          nodes.push(h('text', {
+            key: 'threshold-label-' + i, x: W - padR, y: Math.max(padT + 9, thY - 4),
+            textAnchor: 'end', fontSize: 10, fill: th.color || '#e7a33e',
+          }, (th.label || '') + ' ' + Math.round(th.pct * 100) + '%'))
+        }
+      }
+      if (!isCache && Array.isArray(props.compactions)) {
+        for (i = 0; i < props.compactions.length; i += 1) {
+          var mark = props.compactions[i]
+          if (!mark || typeof mark.atPoint !== 'number') continue
+          var markIdx = Math.round(mark.atPoint)
+          if (markIdx < 0 || markIdx >= n) continue
+          var mx = xOf(markIdx)
+          nodes.push(h('line', {
+            key: 'compaction-' + i, x1: mx, x2: mx, y1: padT, y2: padT + plotH,
+            stroke: '#e7a33e', strokeOpacity: 0.7, strokeWidth: 1, strokeDasharray: '2 3',
+          }, h('title', null, (props.compactionLabel || 'compaction') + ' · seq ' + mark.seq + ' · ' + acpFmtTokens(mark.shadowed || 0) + ' tokens')))
+        }
+      }
+      var lineD = ''
+      for (i = 0; i < n; i += 1) {
+        var val = pts[i][valueKey]
+        if (typeof val !== 'number' || !isFinite(val)) val = 0
+        lineD += (i === 0 ? 'M' : 'L') + xOf(i).toFixed(1) + ' ' + yOf(val).toFixed(1) + ' '
+      }
+      var baselineY = yOf(0)
+      var areaD = lineD + 'L ' + xOf(n - 1).toFixed(1) + ' ' + baselineY.toFixed(1) + ' L ' + xOf(0).toFixed(1) + ' ' + baselineY.toFixed(1) + ' Z'
+      nodes.push(h('path', { key: 'area', d: areaD, fill: props.color || '#4f8ff7', fillOpacity: 0.1, stroke: 'none' }))
+      nodes.push(h('path', {
+        key: 'line', d: lineD, fill: 'none', stroke: props.color || '#4f8ff7',
+        strokeWidth: 2, strokeLinejoin: 'round', strokeLinecap: 'round',
+      }))
+      for (i = 0; i < n; i += 1) {
+        var pointVal = pts[i][valueKey]
+        if (typeof pointVal !== 'number' || !isFinite(pointVal)) pointVal = 0
+        var tip = typeof props.tooltip === 'function' ? props.tooltip(pts[i], i) : ''
+        nodes.push(h('circle', {
+          key: 'dot-' + i, cx: xOf(i), cy: yOf(pointVal),
+          r: i === n - 1 ? 3.3 : 2.1, fill: props.color || '#4f8ff7', stroke: 'none',
+        }, h('title', null, tip)))
+      }
+      var first = pts[0]
+      var last = pts[n - 1]
+      nodes.push(h('text', {
+        key: 'x-first', x: xOf(0), y: H - 7, textAnchor: n > 1 ? 'start' : 'middle',
+        fontSize: 10, fill: 'currentColor', fillOpacity: 0.55,
+      }, acpClock(first && first.time)))
+      if (n > 1) {
+        nodes.push(h('text', {
+          key: 'x-last', x: xOf(n - 1), y: H - 7, textAnchor: 'end',
+          fontSize: 10, fill: 'currentColor', fillOpacity: 0.55,
+        }, acpClock(last && last.time)))
+      }
+      if (n > 2) {
+        var midIdx = Math.floor((n - 1) / 2)
+        nodes.push(h('text', {
+          key: 'x-mid', x: xOf(midIdx), y: H - 7, textAnchor: 'middle',
+          fontSize: 10, fill: 'currentColor', fillOpacity: 0.55,
+        }, acpClock(pts[midIdx] && pts[midIdx].time)))
+      }
+      return h('div', { className: 'acp-chart' }, h('svg', {
+        viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': props.ariaLabel || 'chart',
+      }, nodes))
+    }
+
+    function AcpInsightsIcon(props) {
+      var h = React.createElement
+      var size = props && typeof props.size === 'number' ? props.size : 17
+      return h('svg', {
+        width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+        strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true,
+      },
+        h('path', { d: 'M3 3v18h18' }),
+        h('path', { d: 'M7 15l3.5-4 3.5 3 5-7' }),
+        h('circle', { cx: 7, cy: 15, r: 1.1, fill: 'currentColor', stroke: 'none' }),
+        h('circle', { cx: 14, cy: 14, r: 1.1, fill: 'currentColor', stroke: 'none' }),
+      )
+    }
+
+    function AcpContextDashboard(props) {
+      var h = React.createElement
+      var t = props.t
+      var request = props.request
+      var fixedSessionId = props.sessionId || null
+      var dataState = React.useState(null)
+      var data = dataState[0]
+      var setData = dataState[1]
+      var errorState = React.useState(null)
+      var error = errorState[0]
+      var setError = errorState[1]
+      var busyState = React.useState(false)
+      var busy = busyState[0]
+      var setBusy = busyState[1]
+      var selectedState = React.useState(fixedSessionId)
+      var selectedId = selectedState[0]
+      var setSelectedId = selectedState[1]
+      var tickState = React.useState(0)
+      var tick = tickState[0]
+      var setTick = tickState[1]
+
+      React.useEffect(function () {
+        setSelectedId(fixedSessionId)
+      }, [fixedSessionId])
+
+      React.useEffect(function () {
+        var disposed = false
+        var seq = 0
+        var inFlight = false
+        function load(quiet) {
+          if (inFlight && quiet) return
+          inFlight = true
+          var mine = seq + 1
+          seq = mine
+          if (!quiet) setBusy(true)
+          Promise.resolve().then(function () {
+            return request({ action: 'dashboard', sessionId: selectedId || undefined })
+          }).then(function (value) {
+            if (disposed || mine !== seq) return
+            inFlight = false
+            setBusy(false)
+            setData(value)
+            setError(null)
+          }, function (err) {
+            if (disposed || mine !== seq) return
+            inFlight = false
+            setBusy(false)
+            setError(err && err.message ? err.message : String(err))
+          })
+        }
+        load(false)
+        var timer = setInterval(function () {
+          if (typeof document === 'undefined' || !document.hidden) load(true)
+        }, 5000)
+        return function () {
+          disposed = true
+          seq += 1
+          clearInterval(timer)
+        }
+      }, [selectedId, tick])
+
+      function reload() { setTick(function (n) { return n + 1 }) }
+
+      var sessions = data && Array.isArray(data.sessions) ? data.sessions : []
+      var activeId = selectedId || (data && data.selectedId) || ''
+      var selector = !fixedSessionId && sessions.length > 0
+        ? h('select', {
+            className: 'acp-select', value: activeId, 'aria-label': t('dashSession'),
+            onChange: function (event) { setSelectedId(event.target.value) },
+          }, sessions.map(function (entry) {
+            return h('option', { key: entry.id, value: entry.id }, entry.title || String(entry.id).slice(0, 8))
+          }))
+        : null
+      var root = [
+        h('style', { key: 'acp-style' }, ACP_DASH_CSS),
+        h('div', { className: 'acp-dash-top', key: 'top' },
+          h('div', null,
+            h('h1', null, t('dashTitle')),
+            h('div', { className: 'acp-sub' }, t('dashSub')),
+          ),
+          h('div', { className: 'acp-dash-actions' }, selector,
+            h('button', {
+              className: 'acp-btn', type: 'button', disabled: busy, onClick: reload,
+            }, busy ? t('dashLoading') : t('dashRefresh')),
+          ),
+        ),
+      ]
+
+      if (error) {
+        root.push(h('div', { className: 'acp-notice acp-error', key: 'error' },
+          h('span', null, t('dashError') + ' ' + error),
+          h('button', { className: 'acp-btn', type: 'button', onClick: reload }, t('dashRetry')),
+        ))
+      }
+      if (!data) {
+        if (!error) root.push(h('div', { className: 'acp-empty', key: 'loading' }, t('dashLoading')))
+        return h('div', { className: 'acp-dash' }, root)
+      }
+      var sess = data.session
+      if (!sess) {
+        root.push(h('div', { className: 'acp-empty', key: 'no-sessions' }, t('dashNoSessions')))
+        return h('div', { className: 'acp-dash' }, root)
+      }
+      var pressure = sess.pressure || null
+      var win = pressure && pressure.window ? pressure.window : null
+      var breakdown = sess.breakdown || null
+      var stats = sess.stats || {}
+      var timeline = Array.isArray(sess.timeline) ? sess.timeline : []
+      var compactions = Array.isArray(sess.compactions) ? sess.compactions : []
+      var blocks = Array.isArray(sess.blocks) ? sess.blocks : []
+      var latestHit = typeof stats.latestHitPct === 'number' && isFinite(stats.latestHitPct) ? stats.latestHitPct : null
+      var avgHit = typeof stats.avgHitPct === 'number' && isFinite(stats.avgHitPct) ? stats.avgHitPct : null
+
+      if (!sess.available) {
+        root.push(h('div', { className: 'acp-notice', key: 'no-agent' }, h('span', null, t('dashNoAgent'))))
+      }
+
+      var cards = []
+      cards.push(h('div', { className: 'acp-card', key: 'card-context' },
+        h('div', { className: 'acp-label' }, t('dashCardContext')),
+        h('div', { className: 'acp-value' }, pressure ? acpFmtTokens(pressure.tokens) : '—'),
+        h('div', { className: 'acp-note' }, pressure && win
+          ? t('dashUsed').replace('{pct}', acpFmtPct(pressure.usagePct)).replace('{limit}', acpFmtTokens(win.limit))
+          : t('dashNoAgent')),
+        pressure && win
+          ? h('div', { className: 'acp-progress' },
+              h('span', { style: { width: Math.max(0, Math.min(100, pressure.usagePct == null ? 0 : pressure.usagePct)) + '%' } }),
+            )
+          : null,
+      ))
+      cards.push(h('div', { className: 'acp-card', key: 'card-blocks' },
+        h('div', { className: 'acp-label' }, t('dashCardBlock')),
+        h('div', { className: 'acp-value' }, String(stats.activeBlocks == null ? blocks.length : stats.activeBlocks)),
+        h('div', { className: 'acp-note' }, t('dashCardSaved') + ' ' + acpFmtTokens(stats.savedTokens || 0) + ' · ' + t('dashSavedNote')),
+      ))
+      cards.push(h('div', { className: 'acp-card', key: 'card-cache' },
+        h('div', { className: 'acp-label' }, t('dashCardCache')),
+        h('div', { className: 'acp-value' }, latestHit == null ? '—' : latestHit.toFixed(1) + '%'),
+        h('div', { className: 'acp-note' }, t('dashCacheNote').replace('{avg}', avgHit == null ? '—' : avgHit.toFixed(1) + '%')),
+      ))
+      cards.push(h('div', { className: 'acp-card', key: 'card-window' },
+        h('div', { className: 'acp-label' }, t('dashCardWindow')),
+        h('div', { className: 'acp-value' }, win ? acpFmtTokens(win.rawLimit) : '—'),
+        h('div', { className: 'acp-note' }, win
+          ? t('dashWindowNote').replace('{raw}', acpFmtTokens(win.rawLimit)).replace('{reserved}', acpFmtTokens(win.outputReserved))
+          : t('dashNoAgent')),
+      ))
+      root.push(h('div', { className: 'acp-cards', key: 'cards' }, cards))
+
+      var thresholds = []
+      if (pressure && pressure.thresholds && win) {
+        thresholds = [
+          { pct: pressure.thresholds.minPct, label: t('dashThresholdMin'), color: '#34b37a' },
+          { pct: pressure.thresholds.maxPct, label: t('dashThresholdMax'), color: '#e7a33e' },
+          { pct: pressure.thresholds.emergencyPct, label: t('dashThresholdEmergency'), color: '#ef6a5b' },
+        ]
+      }
+      if (timeline.length > 0) {
+        var lastPoint = timeline[timeline.length - 1]
+        root.push(h('section', { className: 'acp-panel', key: 'chart-context' },
+          h('div', { className: 'acp-panel-head' },
+            h('h2', null, t('dashChartTitle')),
+            h('span', { className: 'acp-sub' }, t('dashChartNote')),
+          ),
+          h(AcpLineChart, {
+            points: timeline, valueKey: 'tokens', kind: 'context',
+            limit: win ? win.limit : 0, thresholds: thresholds, compactions: compactions,
+            color: '#4f8ff7', windowLabel: t('dashCardWindow'), compactionLabel: t('dashCompactionShort'),
+            ariaLabel: t('dashChartTitle'),
+            tooltip: function (point) {
+              return acpClock(point.time) + ' · ' + acpFmtTokens(point.tokens) + ' tokens'
+                + (point.hitPct == null ? '' : ' · ' + t('dashCardCache') + ' ' + point.hitPct.toFixed(1) + '%')
+            },
+          }),
+          h('div', { className: 'acp-chart-meta' },
+            t('dashChartFooter')
+              .replace('{n}', String(sess.totalPoints || timeline.length))
+              .replace('{peak}', acpFmtTokens(stats.peakTokens || 0))
+              .replace('{latest}', acpFmtTokens(lastPoint ? lastPoint.tokens : 0)),
+          ),
+        ))
+      } else {
+        root.push(h('section', { className: 'acp-panel', key: 'chart-context' },
+          h('div', { className: 'acp-panel-head' }, h('h2', null, t('dashChartTitle'))),
+          h('div', { className: 'acp-chart-empty' }, t('dashChartEmpty')),
+        ))
+      }
+      var cachePoints = timeline.filter(function (point) {
+        return typeof point.hitPct === 'number' && isFinite(point.hitPct)
+      })
+      if (cachePoints.length > 0) {
+        root.push(h('section', { className: 'acp-panel', key: 'chart-cache' },
+          h('div', { className: 'acp-panel-head' },
+            h('h2', null, t('dashChartCacheTitle')),
+            h('span', { className: 'acp-sub' }, t('dashChartCacheNote')),
+          ),
+          h(AcpLineChart, {
+            points: cachePoints, valueKey: 'hitPct', kind: 'cache', limit: 100,
+            color: '#34b37a', ariaLabel: t('dashChartCacheTitle'),
+            tooltip: function (point) {
+              return acpClock(point.time) + ' · ' + t('dashCardCache') + ' ' + point.hitPct.toFixed(1) + '% · ' + acpFmtTokens(point.tokens) + ' tokens'
+            },
+          }),
+        ))
+      }
+      if (breakdown && breakdown.total > 0) {
+        var categories = [
+          { key: 'system', label: t('dashSystem'), color: '#8b95a7' },
+          { key: 'tool', label: t('dashTool'), color: '#4f8ff7' },
+          { key: 'text', label: t('dashText'), color: '#34b37a' },
+          { key: 'code', label: t('dashCode'), color: '#e06c9f' },
+          { key: 'summaries', label: t('dashSummaries'), color: '#e7a33e' },
+        ]
+        var segments = categories.map(function (cat) {
+          return { key: cat.key, label: cat.label, color: cat.color, value: acpPositive(breakdown[cat.key]) }
+        }).filter(function (seg) { return seg.value > 0 })
+        var segTotal = segments.reduce(function (sum, seg) { return sum + seg.value }, 0)
+        root.push(h('section', { className: 'acp-panel', key: 'breakdown' },
+          h('div', { className: 'acp-panel-head' },
+            h('h2', null, t('dashBreakdownTitle')),
+            h('span', { className: 'acp-sub' }, t('dashBreakdownTotal').replace('{total}', acpFmtTokens(segTotal))),
+          ),
+          segments.length > 0 ? h('div', { className: 'acp-stack' }, segments.map(function (seg) {
+            return h('span', {
+              key: seg.key, title: seg.label + ' · ' + acpFmtTokens(seg.value) + ' (' + acpFmtPct(seg.value / segTotal * 100) + ')',
+              style: { width: (seg.value / segTotal * 100).toFixed(2) + '%', background: seg.color },
+            })
+          })) : null,
+          h('div', { className: 'acp-legend' }, segments.map(function (seg) {
+            return h('span', { className: 'acp-legend-item', key: seg.key },
+              h('span', { className: 'acp-swatch', style: { background: seg.color } }),
+              seg.label + ' ' + acpFmtTokens(seg.value) + ' (' + Math.round(seg.value / segTotal * 100) + '%)',
+            )
+          })),
+        ))
+      } else {
+        root.push(h('section', { className: 'acp-panel', key: 'breakdown' },
+          h('div', { className: 'acp-panel-head' }, h('h2', null, t('dashBreakdownTitle'))),
+          h('div', { className: 'acp-chart-empty' }, t('dashBreakdownEmpty')),
+        ))
+      }
+      root.push(h('section', { className: 'acp-panel', key: 'blocks' },
+        h('div', { className: 'acp-panel-head' }, h('h2', null, t('dashBlocksTitle'))),
+        blocks.length === 0
+          ? h('div', { className: 'acp-chart-empty' }, t('dashBlocksEmpty'))
+          : h('div', { className: 'acp-table-wrap' }, h('table', { className: 'acp-table' },
+              h('thead', null, h('tr', null,
+                h('th', null, t('dashColBlock')), h('th', null, t('dashColTier')),
+                h('th', null, t('dashColSize')), h('th', null, t('dashColSaved')),
+                h('th', null, t('dashColMsgs')), h('th', null, t('dashColTopic')),
+              )),
+              h('tbody', null, blocks.map(function (block) {
+                return h('tr', { key: block.blockId },
+                  h('td', { className: 'acp-mono' }, block.blockId),
+                  h('td', null, 'T' + block.tier),
+                  h('td', { className: 'acp-mono' }, acpFmtTokens(block.originalTokens) + ' → ' + acpFmtTokens(block.summaryTokens)),
+                  h('td', { className: 'acp-mono' }, '-' + acpFmtTokens(block.savedTokens)),
+                  h('td', null, String(block.msgs)),
+                  h('td', null, (block.topic || '—') + (block.retired ? ' · ' + t('dashRetired') : '')),
+                )
+              })),
+            )),
+      ))
+      root.push(h('div', { className: 'acp-local-note', key: 'local-note' }, t('dashLocalNote')))
+      return h('div', { className: 'acp-dash' }, root)
+    }
+
     function apply(ctx) {
       var t = ctx.locale.bind(NS);
       ctx.effect(function () { return ctx.locale.register(NS, { zh: zh, en: en }); }, NS + ':locale');
@@ -1263,10 +1846,43 @@ window.__ModuleLoader__.load({
           });
         });
       }, NS + ':settings-section');
+
+      // Context Insights: sidebar entry + main page + per-session Context tab.
+      // All values come from the host's local RPC; this UI never calls a model.
+      function requestDashboard(payload) {
+        return Promise.resolve(ctx.connection.rpc.call('/dsh-proactive-compaction', 'api', payload, AbortSignal.timeout(8000)))
+          .then(function (result) {
+            if (!result || result.ok !== true) {
+              var detail = result && result.error
+                ? (result.error.message || result.error.code || 'rpc error')
+                : 'rpc error'
+              throw new Error(detail)
+            }
+            return result.value
+          })
+      }
+      function MainDashboard() {
+        return React.createElement(AcpContextDashboard, { t: t, request: requestDashboard, sessionId: null })
+      }
+      ctx.effect(function () {
+        return ctx.slots.inject('sidebar.panellist', function () {
+          return ctx.slots.register({
+            name: 'sidebar.panellist',
+            id: 'dsh-proactive-compaction',
+            order: 9,
+            label: function () { return t('dashNav') },
+          }, AcpInsightsIcon)
+        })
+      }, NS + ':dashboard-sidebar')
+      ctx.effect(function () {
+        return ctx.slots.inject('main', function () {
+          return ctx.slots.register({ name: 'main', key: 'dsh-proactive-compaction' }, MainDashboard)
+        })
+      }, NS + ':dashboard-main')
     }
 
     exports.apply = apply;
-    exports.inject = ['slots', 'locale', 'configForms'];
+    exports.inject = ['slots', 'locale', 'configForms', 'connection'];
     exports.WhitelistSection = WhitelistSection;
     exports.DetectSection = DetectSection;
     exports.NAMESPACE_CANDIDATES = NAMESPACE_CANDIDATES;

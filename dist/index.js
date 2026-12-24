@@ -12370,6 +12370,303 @@ function composeAmbientFrame(turn, body) {
 ${body}`;
 }
 
+// src/dashboard.ts
+var DASHBOARD_RPC_PATH = "/dsh-proactive-compaction";
+var MAX_TIMELINE_POINTS = 120;
+var MAX_COMPACTION_MARKS = 40;
+var MAX_SESSIONS = 30;
+function positiveInt(value) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
+}
+function buildSessionTimeline(events) {
+  const allPoints = [];
+  const rawCompactions = [];
+  for (const event of events) {
+    if (event.type === "assistant/message") {
+      const usage = event.data?.usage;
+      if (usage === void 0 || usage === null || typeof usage !== "object") continue;
+      const input = positiveInt(usage.inputTokens);
+      const cacheRead = positiveInt(usage.cacheReadTokens);
+      const cacheWrite = positiveInt(usage.cacheWriteTokens);
+      const output = positiveInt(usage.outputTokens);
+      const tokens = input + cacheRead + cacheWrite;
+      if (tokens <= 0) continue;
+      const hasCacheData = typeof usage.cacheReadTokens === "number" || typeof usage.cacheWriteTokens === "number";
+      const hitPct = hasCacheData && tokens > 0 ? cacheRead / tokens * 100 : null;
+      allPoints.push({
+        seq: event.seq,
+        time: typeof event.time === "number" ? event.time : 0,
+        tokens,
+        input,
+        cacheRead,
+        cacheWrite,
+        output,
+        hitPct
+      });
+    } else if (event.type === "compaction/summary") {
+      const data = event.data;
+      const shadowed = positiveInt(data?.shadowedTokenCount);
+      rawCompactions.push({
+        seq: event.seq,
+        time: typeof event.time === "number" ? event.time : 0,
+        shadowed
+      });
+    }
+  }
+  const totalPoints = allPoints.length;
+  const peakTokens = allPoints.reduce((max, point) => Math.max(max, point.tokens), 0);
+  const start = Math.max(0, totalPoints - MAX_TIMELINE_POINTS);
+  const points = allPoints.slice(start);
+  const compactions = [];
+  for (const mark of rawCompactions) {
+    if (points.length === 0) break;
+    let fullIndex = allPoints.findIndex((point) => point.seq > mark.seq);
+    if (fullIndex < 0) fullIndex = allPoints.length - 1;
+    const atPoint = fullIndex - start;
+    if (atPoint < 0 || atPoint >= points.length) continue;
+    compactions.push({ ...mark, atPoint });
+  }
+  return {
+    points,
+    compactions: compactions.slice(-MAX_COMPACTION_MARKS),
+    totalPoints,
+    peakTokens
+  };
+}
+function latestTitle(events) {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index];
+    const raw = event;
+    if (raw.type !== "session/title") continue;
+    const title = raw.data?.title;
+    if (typeof title === "string" && title.trim() !== "") return title.trim().slice(0, 160);
+  }
+  return void 0;
+}
+function titleOf(session, events) {
+  const recorded = latestTitle(events);
+  if (recorded !== void 0) return recorded;
+  const cwd = session.header?.cwd;
+  if (typeof cwd === "string" && cwd !== "") {
+    const leaf = cwd.split(/[\\/]/).filter((segment) => segment !== "").pop();
+    if (leaf !== void 0) return leaf;
+  }
+  return String(session.id).slice(0, 8);
+}
+function summaryOf(session) {
+  const events = session.snapshotEvents();
+  let updatedAt = session.header?.createdAt ?? 0;
+  const last = events[events.length - 1];
+  if (last !== void 0 && typeof last.time === "number") updatedAt = last.time;
+  return {
+    events,
+    summary: {
+      id: String(session.id),
+      title: titleOf(session, events),
+      updatedAt,
+      cwd: typeof session.header?.cwd === "string" ? session.header.cwd : null
+    }
+  };
+}
+function viewBlock(block) {
+  const originalTokens = positiveInt(block.compressedTokens);
+  const summaryTokens = positiveInt(defaultCountTokens(block.summary ?? ""));
+  return {
+    blockId: block.blockId,
+    tier: block.tier,
+    originalTokens,
+    summaryTokens,
+    savedTokens: Math.max(0, originalTokens - summaryTokens),
+    msgs: Array.isArray(block.effectiveMessageIds) ? block.effectiveMessageIds.length : 0,
+    topic: typeof block.topic === "string" ? block.topic : "",
+    createdAt: positiveInt(block.createdAt),
+    retired: block.retired === true
+  };
+}
+function viewBlocks(blocks) {
+  return blocks.filter((block) => block.active).map(viewBlock).sort((a, b) => a.createdAt - b.createdAt || a.blockId.localeCompare(b.blockId));
+}
+function averageHitPct(points) {
+  let sum = 0;
+  let count = 0;
+  for (const point of points) {
+    if (point.hitPct === null) continue;
+    sum += point.hitPct;
+    count += 1;
+  }
+  return count === 0 ? null : sum / count;
+}
+function hostService(ctx, name) {
+  try {
+    const get = ctx.get;
+    return typeof get === "function" ? get.call(ctx, name) : void 0;
+  } catch {
+    return void 0;
+  }
+}
+async function collectDashboardSnapshot(ctx, env, requestedSessionId) {
+  const sessionsService = hostService(ctx, "sessions");
+  const agentsService = hostService(ctx, "agents");
+  let live = [];
+  try {
+    live = typeof sessionsService?.list === "function" ? sessionsService.list() : [];
+  } catch {
+    live = [];
+  }
+  let agents = [];
+  try {
+    agents = typeof agentsService?.list === "function" ? agentsService.list() : [];
+  } catch {
+    agents = [];
+  }
+  const withSummary = live.map(summaryOf).sort((a, b) => b.summary.updatedAt - a.summary.updatedAt);
+  let selected;
+  if (requestedSessionId !== void 0) {
+    selected = withSummary.find((entry) => entry.summary.id === requestedSessionId)?.events !== void 0 ? live.find((session) => String(session.id) === requestedSessionId) : sessionsService?.get?.(requestedSessionId);
+    if (selected === void 0) {
+      try {
+        selected = sessionsService?.get?.(requestedSessionId);
+      } catch {
+        selected = void 0;
+      }
+    }
+  }
+  if (selected === void 0) selected = live.find((session) => String(session.id) === withSummary[0]?.summary.id) ?? live[0];
+  if (selected === void 0) {
+    return { generatedAt: Date.now(), sessions: [], selectedId: null, session: null };
+  }
+  const selectedSummary = withSummary.find((entry) => entry.summary.id === String(selected.id));
+  const events = selectedSummary?.events ?? selected.snapshotEvents();
+  const title = titleOf(selected, events);
+  const timeline = buildSessionTimeline(events);
+  const latestPoint = timeline.points[timeline.points.length - 1];
+  const latestHitPct = latestPoint?.hitPct ?? null;
+  const avgHitPct = averageHitPct(timeline.points);
+  const agent = agents.find((candidate) => {
+    try {
+      return String(candidate.id) === String(selected.id) || String(candidate.session?.id) === String(selected.id);
+    } catch {
+      return false;
+    }
+  });
+  let state = env.store.stateFor(selected);
+  let pressure = null;
+  let breakdown = null;
+  let blocks = viewBlocks(state.blocks);
+  if (agent !== void 0) {
+    try {
+      const surface = surfaceEventsOf(selected);
+      const toolNames = buildToolCallIndex(surface);
+      const coreMessages = allLogMessages(selected);
+      const surfaceMessages = surfaceCoreMessages(surface, toolNames);
+      const tokenCount = resolveTokenCount(agent, surfaceMessages);
+      const window = await resolveEffectiveWindow(env, agent);
+      const config = kernelConfigFor({ ...env, modelContextLimit: window.limit });
+      const turn = env.kernel.processTurn({ messages: coreMessages, state, config, tokenCount });
+      state = turn.state;
+      blocks = viewBlocks(state.blocks);
+      const raw = turn.nudge?.contextBreakdown;
+      if (raw !== void 0) {
+        breakdown = {
+          system: positiveInt(raw.system),
+          tool: positiveInt(raw.tool),
+          text: positiveInt(raw.text),
+          code: positiveInt(raw.code),
+          summaries: positiveInt(raw.summaries),
+          total: positiveInt(raw.total),
+          growth: Math.round(Number.isFinite(raw.growth) ? raw.growth : 0)
+        };
+      }
+      pressure = {
+        tokens: tokenCount,
+        usagePct: window.limit > 0 ? tokenCount / window.limit * 100 : null,
+        window: {
+          limit: window.limit,
+          rawLimit: window.rawLimit ?? window.limit,
+          outputReserved: window.outputReserved ?? 0,
+          source: window.source,
+          provider: window.provider ?? null,
+          model: window.model ?? null,
+          probeFailed: window.probeFailed === true
+        },
+        thresholds: {
+          minPct: config.nudge.minContextLimitPct,
+          maxPct: config.nudge.maxContextLimitPct,
+          emergencyPct: config.nudge.emergencyThresholdPct
+        },
+        nudgeActive: turn.nudge === void 0 ? null : turn.nudge.shouldInject === true
+      };
+    } catch {
+      pressure = null;
+    }
+  }
+  const sessionView = {
+    id: String(selected.id),
+    title,
+    cwd: typeof selected.header?.cwd === "string" ? selected.header.cwd : null,
+    available: agent !== void 0 && pressure !== null,
+    reason: agent === void 0 ? "no-live-agent" : pressure === null ? "status-unavailable" : null,
+    pressure,
+    breakdown,
+    blocks,
+    stats: {
+      activeBlocks: blocks.filter((block) => !block.retired).length,
+      savedTokens: blocks.filter((block) => !block.retired).reduce((sum, block) => sum + block.savedTokens, 0),
+      latestHitPct,
+      avgHitPct,
+      peakTokens: timeline.peakTokens,
+      totalPoints: timeline.totalPoints
+    },
+    timeline: timeline.points,
+    compactions: timeline.compactions,
+    totalPoints: timeline.totalPoints
+  };
+  return {
+    generatedAt: Date.now(),
+    sessions: withSummary.slice(0, MAX_SESSIONS).map((entry) => entry.summary),
+    selectedId: String(selected.id),
+    session: sessionView
+  };
+}
+function registerDashboardRpc(ctx, engine) {
+  const inject = ctx.inject;
+  if (typeof inject !== "function") return;
+  inject.call(ctx, ["connection", "webServer"], (scope) => {
+    const connection = scope.connection;
+    if (connection === void 0 || typeof connection.rpc?.handle !== "function") return void 0;
+    connection.rpc.handle(
+      DASHBOARD_RPC_PATH,
+      async (endpoint, payload, signal, peer) => {
+        const failure = (code) => ({ ok: false, error: { code, message: code, details: {} } });
+        try {
+          if (peer?.principal?.kind !== "owner" || connection.allowsRemoteAuthorities) {
+            return failure("forbidden");
+          }
+          if (endpoint !== "api" || signal.aborted) return failure("invalid");
+          const body = payload === void 0 || payload === null ? {} : payload;
+          const encoded = JSON.stringify(body);
+          if (encoded === void 0 || Buffer.byteLength(encoded) > 4096) return failure("invalid");
+          const request = body;
+          if (request.action !== void 0 && request.action !== "dashboard") return failure("invalid");
+          if (request.sessionId !== void 0 && (typeof request.sessionId !== "string" || request.sessionId.length === 0 || request.sessionId.length > 160)) {
+            return failure("invalid");
+          }
+          const value = await engine.dashboardSnapshot(
+            typeof request.sessionId === "string" ? request.sessionId : void 0
+          );
+          return { ok: true, value };
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          const logger = ctx.logger;
+          logger?.warn?.(`dsh-proactive-compaction dashboard RPC failed: ${message}`);
+          return failure("internal");
+        }
+      }
+    );
+    return void 0;
+  });
+}
+
 // src/index.ts
 var DEFAULT_CONFIG = {
   autoModelContextLimit: true,
@@ -12866,6 +13163,7 @@ var AcpCompactionEngine = class extends CompactionEngine {
         if (name === "systemPrompt") registerSystemPrompt();
       });
     }
+    registerDashboardRpc(ctx, this);
   }
   /**
    * Resolve the effective context window for an agent. An explicitly
@@ -12906,6 +13204,10 @@ var AcpCompactionEngine = class extends CompactionEngine {
       const jobs = registry3.list(agent.session.id);
       return renderAmbientBody(jobs, { maxChars: this.ambientMaxChars });
     };
+  }
+  /** Read-only structured snapshot for the local Context Insights Dashboard. */
+  async dashboardSnapshot(sessionId) {
+    return await collectDashboardSnapshot(this.ctx, this.env, sessionId);
   }
   async windowFor(agent) {
     const live = this.readSettingsSource();

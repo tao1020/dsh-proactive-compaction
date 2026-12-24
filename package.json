@@ -1,6 +1,6 @@
 {
   "name": "dsh-proactive-compaction",
-  "version": "0.9.7",
+  "version": "0.10.0",
   "description": "Proactive compaction for the DeepSeek Harness — the model decides when and what to compress, nudged rather than forced (CompactionEngine backend).",
   "keywords": [
     "deepseek",
@@ -47,7 +47,8 @@
       "inject": [
         "@deepseek-ai/cordis",
         "@deepseek-ai/dsh-client-ui-settings",
-        "@deepseek-ai/dsh-client-locale"
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-api-remotes"
       ]
     }
   },
