@@ -11,14 +11,16 @@ import { AcpStateStore } from '../src/state.ts'
 import { resolveAcpConfig } from '../src/index.ts'
 import { buildTextSession, appendTurn, appendUser } from './helpers.ts'
 
-test('config: defaults equal the kernel (and billion-context-pi) defaults', () => {
+test('config: pressure defaults equal the kernel, growth is paced for DSH', () => {
   const input: KernelConfigInput = { modelContextLimit: 128000 }
   const config = kernelConfigFor(input)
   const kernel = defaultConfig(128000)
   assert.equal(config.nudge.minContextLimitPct, kernel.nudge.minContextLimitPct)
   assert.equal(config.nudge.maxContextLimitPct, kernel.nudge.maxContextLimitPct)
   assert.equal(config.nudge.emergencyThresholdPct, kernel.nudge.emergencyThresholdPct)
-  assert.equal(config.nudge.growthRatio, kernel.nudge.growthRatio)
+  assert.equal(config.nudge.growthRatio, 0.2)
+  assert.equal(config.nudge.absoluteFloor?.ratio, 0)
+  assert.equal(config.nudge.absoluteFloor?.minTokens, 0)
   // These are the values billion-context-pi ships (kernel defaults, unmodified).
   assert.equal(config.nudge.minContextLimitPct, 0.45)
   assert.equal(config.nudge.maxContextLimitPct, 0.75)
@@ -35,7 +37,7 @@ test('config: explicit nudge thresholds override without dropping other defaults
   assert.equal(config.nudge.emergencyThresholdPct, 0.6)
   // Unspecified knobs keep their kernel defaults (merged, not replaced).
   assert.equal(config.nudge.maxContextLimitPct, 0.75)
-  assert.equal(config.nudge.growthRatio, 0.05)
+  assert.equal(config.nudge.growthRatio, 0.2)
   assert.equal(config.nudge.frequency, 5)
 })
 

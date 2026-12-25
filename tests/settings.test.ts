@@ -365,6 +365,17 @@ test('M6: schema enforces an integer, at-least-1 context limit', () => {
   assert.throws(() => AcpSettingsSchema({ modelContextLimit: 128000.5 }), /multiple of 1/)
 })
 
+test('M6: both schemas describe the manual modelContextLimit contract', () => {
+  for (const schema of [AcpSettingsSchema, AcpPluginConfigSchema]) {
+    const field = (schema as unknown as { dict: { modelContextLimit: { meta: { description?: string } } } }).dict.modelContextLimit
+    const description = field.meta.description ?? ''
+    assert.match(description, /positive integer/i)
+    assert.match(description, /256000/)
+    assert.match(description, /overrides automatic detection/i)
+    assert.match(description, /Output tokens are not reserved automatically/i)
+  }
+})
+
 test('M6: schema pct bounds are inclusive (0 and 1 accepted, outside rejected)', () => {
   assert.equal(AcpSettingsSchema({ nudgeMaxContextLimitPct: 0, nudgeEmergencyThresholdPct: 0 }).nudgeMaxContextLimitPct, 0)
   assert.equal(AcpSettingsSchema({ nudgeMaxContextLimitPct: 1, nudgeEmergencyThresholdPct: 1 }).nudgeEmergencyThresholdPct, 1)

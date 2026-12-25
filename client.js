@@ -87,7 +87,7 @@ window.__ModuleLoader__.load({
       // 压缩触发参数页
       paramsSection: '压缩触发参数',
       paramsIntro: '这里控制插件什么时候提醒你压缩。填 0 到 1 的小数，例如 0.45 表示 45%。修改后立即生效，无需重启。“恢复默认”会清掉你改过的值。',
-      paramsGrowthNote: '注意：除了下面的百分比，插件还会根据“离上次压缩后新增了多少内容”来提醒。想少收到提醒的话，可以关掉“自动提醒”，或者把下面三个门槛都调高。',
+      paramsGrowthNote: '普通提醒还会考虑新增内容和可压缩量。默认增长基准为可用输入窗口的 20%，最低 5 万、最高 10 万 Token。',
       paramAutoNudge: '自动提醒',
       paramAutoNudgeHint: '关掉后插件不再主动提示压缩；你仍然可以随时自己压缩。',
       acpStatusProtectFlags: 'acp_status 标注不可压行',
@@ -95,21 +95,21 @@ window.__ModuleLoader__.load({
       acpStatusCompressibleOnly: 'acp_status 只列可压区间',
       acpStatusCompressibleOnlyHint: '开（默认）：acp_status 的区间列表只显示“照着压就行”的区间——受保护的用户提问、注入帧直接从列表里消失（不是标 ⚠，是看不见）。好处是不会再选到压不动的区间；代价是你看不到上下文里到底有多少东西被保护、占了多少空间。若你需要观察被保护内容占比，可关掉此开关回到完整列表。注意：此开关只对 acp_status 的区间列表生效，不影响 nudge 提醒、压缩本身或“每页消息”视图。',
       paramMin: '起步提醒线',
-      paramMinHint: '用量达到这个比例时，开始提示你压缩。',
+      paramMinHint: '达到这个比例且已有大量可压缩内容时，不必等新增内容积累。增长较快时也可能提前提醒。',
       paramMax: '强提醒线',
       paramMaxHint: '用量升到这个比例时，提示会更强烈。',
       paramEmergency: '紧急提醒线',
       paramEmergencyHint: '用量接近这个比例时，会发出最紧急的提示。',
       paramPctHint: '三项要依次变大：起步 < 上限 < 紧急，否则保存不了。',
       paramAutoModel: '自动识别上下文大小',
-      paramAutoModelHint: '开启时自动判断可用空间；关闭后使用下面手动填写的大小。',
-      paramModelLimit: '手动上下文大小',
-      paramModelLimitHint: '填一个整数；留空表示不设置。只有上面关闭自动识别时才用得到。',
+      paramAutoModelHint: '未填手动值时，开启会自动识别，关闭则按 128000 Token 计算。',
+      paramModelLimit: '手动上下文大小（Token）',
+      paramModelLimitHint: '填写 Token 数（正整数），例如 256000；留空表示不设置。设置后会覆盖自动识别。此上限不会自动扣除输出预留，请自行预留输出 Token。',
       paramBase: '默认值：{v}',
       paramUnset: '恢复默认',
       paramOrderError: '没有保存成功：起步线要小于上限线，上限线要小于紧急线，请改好再试。',
       paramNumberError: '请输入 0 到 1 之间的数字。',
-      paramIntError: '请输入大于等于 1 的整数。',
+      paramIntError: 'Token 数必须是正整数，例如 256000。',
 
       // Context insights dashboard
       dashNav: '上下文洞察',
@@ -215,7 +215,7 @@ window.__ModuleLoader__.load({
       // Compression trigger parameters
       paramsSection: 'Compression trigger parameters',
       paramsIntro: 'Decides when the plugin reminds you to compress. Enter a decimal from 0 to 1, e.g. 0.45 means 45%. Changes take effect immediately, no restart needed. "Reset" clears what you changed.',
-      paramsGrowthNote: 'Besides the percentages below, the plugin also reminds you based on how much new content was added since the last compression. To get fewer reminders, turn off "Auto reminder" or raise all three thresholds.',
+      paramsGrowthNote: 'Normal reminders also consider growth and compressible content. The default growth baseline is 20% of the input budget, bounded to 50,000–100,000 tokens.',
       paramAutoNudge: 'Auto reminder',
       paramAutoNudgeHint: 'Off: the plugin stops reminding you to compress; you can still compress anytime yourself.',
       acpStatusProtectFlags: 'acp_status flags un-foldable rows',
@@ -223,21 +223,21 @@ window.__ModuleLoader__.load({
       acpStatusCompressibleOnly: 'acp_status lists foldable ranges only',
       acpStatusCompressibleOnlyHint: 'On (default): the acp_status range list shows only ranges you can fold as-is — protected user turns and injected frames disappear entirely (not flagged, but invisible). Upside: you can never pick an un-foldable range. Cost: you can no longer see how much of your context is protected and how much space it takes. Turn it OFF if you need to see how much context is protected. Note: this only affects the acp_status range list — not nudges, not compression itself, not the per-message view.',
       paramMin: 'First reminder line',
-      paramMinHint: 'When usage reaches this share, the plugin starts reminding you to compress.',
+      paramMinHint: 'At this share, a large backlog can trigger a reminder without waiting for growth. Rapid growth can trigger one earlier.',
       paramMax: 'Strong reminder line',
       paramMaxHint: 'When usage rises to this share, the reminder becomes stronger.',
       paramEmergency: 'Urgent reminder line',
       paramEmergencyHint: 'When usage nears this share, the plugin gives its most urgent reminder.',
       paramPctHint: 'These must increase in order: first < strong < urgent, otherwise saving fails.',
       paramAutoModel: 'Detect context size automatically',
-      paramAutoModelHint: 'On: available space is detected for you; off: use the manual size below.',
-      paramModelLimit: 'Manual context size',
-      paramModelLimitHint: 'Enter a whole number; leave blank to skip. Only used when automatic detection is off.',
+      paramAutoModelHint: 'Without a manual value, detect the window when on or use 128000 tokens when off.',
+      paramModelLimit: 'Manual context size (tokens)',
+      paramModelLimitHint: 'Enter the token count as a positive integer, e.g. 256000; leave blank to skip. Setting it overrides automatic detection. Output tokens are not reserved automatically — reserve them yourself.',
       paramBase: 'Default: {v}',
       paramUnset: 'Reset to default',
       paramOrderError: 'Not saved: first line must be below strong line, and strong line below urgent line. Please fix and retry.',
       paramNumberError: 'Enter a number between 0 and 1.',
-      paramIntError: 'Enter a whole number of 1 or more.',
+      paramIntError: 'Enter a positive integer token count, e.g. 256000.',
 
       // Context insights dashboard
       dashNav: 'Context insights',
@@ -339,6 +339,7 @@ window.__ModuleLoader__.load({
      * 7 个键都与运行时 schema 的 volatile 键一一对应。
      */
     function ParamsSection(props) {
+      var limitId = React.useId();
       var t = props.t;
       var scope = props.scope;
       var snap = scope.getSnapshot();
@@ -490,12 +491,12 @@ window.__ModuleLoader__.load({
         boolRow('acpStatusCompressibleOnly', t('acpStatusCompressibleOnly'), t('acpStatusCompressibleOnlyHint')),
         React.createElement('div', { style: s.paramRow },
           React.createElement('div', { style: s.paramMain },
-            React.createElement('span', { style: s.label }, t('paramModelLimit')),
-            React.createElement('span', { style: s.fieldHint }, t('paramModelLimitHint')),
+            React.createElement('label', { style: s.label, htmlFor: limitId }, t('paramModelLimit')),
+            React.createElement('span', { style: s.fieldHint, id: limitId + '-hint' }, t('paramModelLimitHint')),
             baseLine('modelContextLimit') ? React.createElement('span', { style: s.baseNote }, baseLine('modelContextLimit')) : null,
           ),
           React.createElement('input', {
-            type: 'number', step: '1', min: '1',
+            type: 'number', step: '1', min: '1', id: limitId, 'aria-describedby': limitId + '-hint',
             style: s.numInput, disabled: !writable || st.busy,
             defaultValue: (typeof limitVal === 'number' ? String(limitVal) : ''),
             key: 'modelContextLimit:' + String(limitVal),

@@ -193,6 +193,10 @@ export function resolveAcpSettings(input: AcpSettingsInput): AcpSettings {
   }
 }
 
+/** Shared manual-override contract for the schema descriptions shown by settings forms. */
+const MODEL_CONTEXT_LIMIT_DESCRIPTION =
+  'Manual context window in tokens: a positive integer, e.g. 256000. When set, it overrides automatic detection. Output tokens are not reserved automatically — reserve them yourself.'
+
 /**
  * The settings schema. Defaults here are the ENGINE defaults (0.70/0.85),
  * not the kernel's 0.75/0.95 — an untouched namespace must reproduce exactly
@@ -200,7 +204,7 @@ export function resolveAcpSettings(input: AcpSettingsInput): AcpSettings {
  * schemastery 3.18.x has no `.int()`/`.positive()` helpers.
  */
 export const AcpSettingsSchema = z.object({
-  modelContextLimit: z.number().step(1).min(1),
+  modelContextLimit: z.number().step(1).min(1).description(MODEL_CONTEXT_LIMIT_DESCRIPTION),
   autoModelContextLimit: z.boolean().default(SETTING_DEFAULTS.autoModelContextLimit),
   nudgeMinContextLimitPct: z.number().min(0).max(1),
   nudgeMaxContextLimitPct: z.number().min(0).max(1).default(SETTING_DEFAULTS.nudgeMaxContextLimitPct),
@@ -244,7 +248,7 @@ function markVolatile<T>(schema: T): T {
  * exists from the 0.2.0 line's schemastery onward (see the helper).
  */
 export const AcpPluginConfigSchema = z.object({
-  modelContextLimit: markVolatile(z.number().step(1).min(1)),
+  modelContextLimit: markVolatile(z.number().step(1).min(1).description(MODEL_CONTEXT_LIMIT_DESCRIPTION)),
   autoModelContextLimit: markVolatile(z.boolean()),
   nudgeMinContextLimitPct: markVolatile(z.number().min(0).max(1)),
   nudgeMaxContextLimitPct: markVolatile(z.number().min(0).max(1)),

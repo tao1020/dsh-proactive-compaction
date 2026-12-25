@@ -42,6 +42,7 @@ import type { Session } from '@deepseek-ai/dsh-session'
 import { CONTEXT_WINDOW_EXCEEDED_CODE, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { DEFAULT_SESSION_CACHE_LIMIT, LruMap } from './lru.ts'
 import { AcpStateStore } from './state.ts'
+import { duplicateRead, trimLatestLog } from './tool-economy.ts'
 import { makeTools, type ToolEnvironment } from './tools.ts'
 import { acpCommand } from './commands.ts'
 import { buildNudge, EMERGENCY_NUDGE_MAX_PER_TURN, meterMediaPriceResolver, resolveTokenCount } from './nudge.ts'
@@ -259,7 +260,7 @@ export interface AcpConfig {
   readonly autoTools: boolean
   /** Register the `/acp-prune` command on `ctx.commands`. Default true. */
   readonly autoCommand: boolean
-  /** Inject the nudge into `agent/pre-step` when the kernel recommends it. Default true. */
+  /** Enable nudges, exact read deduplication and reversible log excerpts. Default true. */
   readonly autoNudge: boolean
   /**
    * Compression enforcement via PROMPT, not tool hiding (0.7.0). When the
@@ -935,6 +936,16 @@ export class AcpCompactionEngine extends CompactionEngine {
         ctx.logger.warn(`dsh-proactive-compaction: hide compress call/result pair failed: ${String(error)}`)
       })
     })
+    ctx.on('tools/post-execute', async (exec, result, next) => {
+      const decision = await next()
+      if (exec.name !== 'read' || exec.parent || !exec.agent?.session || exec.signal.aborted ||
+          result.isError || decision.kind !== 'accept' || 'value' in decision || 'content' in decision ||
+          !engine.readSettingsSource().autoNudge) return decision
+      const block = result.content[0]
+      if (result.content.length !== 1 || block?.type !== 'text') return decision
+      const note = duplicateRead(exec.agent.session, exec.arguments, block.text)
+      return note ? { ...decision, content: [{ type: 'text' as const, text: note }] } : decision
+    })
     ctx.on('agent/pre-step', async (payload, next) => {
       // forceCompress turn boundary: clear any pin left over from a PREVIOUS
       // turn before anything else runs. A user stop / hard kill never emits
@@ -976,6 +987,14 @@ export class AcpCompactionEngine extends CompactionEngine {
       if (!engine.readSettingsSource().autoNudge) return next()
       const decision = await next()
       if (decision.kind === 'reject') return decision
+      trimLatestLog(payload.agent.session, () => {
+        try {
+          return Boolean(ctx.get('tools')?.get('decompress', payload.agent))
+        } catch (error) {
+          ctx.logger.warn(`ACP kept log: cannot verify decompress availability: ${String(error)}`)
+          return false
+        }
+      })
       const window = await this.windowFor(payload.agent)
       const outcome = buildNudge(
         payload.agent,

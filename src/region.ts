@@ -1679,7 +1679,7 @@ function sourceLabelOf(counts: ReadonlyMap<string, number>): string | undefined 
 export function buildCompressibleSeqRanges(
   session: Session,
   kernelView: KernelRangeView,
-  opts: { preserveRecent?: number; mediaPriceOf?: MediaPriceOf } = {},
+  opts: { preserveRecent?: number; mediaPriceOf?: MediaPriceOf; activeCode?: ReadonlySet<number> } = {},
 ): SeqCompressibleRange[] {
   // Orphan tool messages corrupt the pairing balance cache and fragment every
   // large span. Prune them before mapping so the table reflects the surface
@@ -1689,6 +1689,7 @@ export function buildCompressibleSeqRanges(
   const indexOfSeq = new Map<number, number>()
   for (let index = 0; index < nodes.length; index += 1) indexOfSeq.set(nodes[index]!, index)
   const protectedSeqs = protectedSurfaceSeqs(session, opts.preserveRecent ?? 5)
+  for (const seq of opts.activeCode ?? []) protectedSeqs.add(seq)
   const out: SeqCompressibleRange[] = []
   for (const range of kernelView.ranges) {
     const startSeq = seqOfKernelRef(kernelView.refs, range.startRef)
@@ -1708,6 +1709,9 @@ export function buildCompressibleSeqRanges(
     for (const segment of segments) {
       try {
         const { start, end } = resolveSurfaceRange(session, segment.start, segment.end)
+        // Balancing can expand a lone sibling result back over a protected call.
+        if (opts.activeCode?.size && (start !== segment.start || end !== segment.end) &&
+            shadowedSeqsOf(session, start, end).some(seq => opts.activeCode!.has(seq))) continue
         out.push({
           start,
           end,

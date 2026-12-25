@@ -39,10 +39,12 @@ import { eventAtOf, sessionEventsOf } from './session-events.ts'
 import { defaultConfig } from 'acp-kernel'
 import { routeFor, windowSourceLabel } from './window.ts'
 import { PRESETS } from './presets.ts'
+import { formatCostLines, sessionCostStats } from './cost.ts'
 
 async function statusText(env: ToolEnvironment, agent: Agent): Promise<string> {
   const session = agent.session
-  const ledger = rebuildBlockLedger(sessionEventsOf(session))
+  const events = sessionEventsOf(session)
+  const ledger = rebuildBlockLedger(events)
   const totalTokens = ledger.reduce((sum, block) => sum + block.shadowedTokenCount, 0)
   // Full log for the kernel (so block anchors survive — same input as the
   // nudge path); the measured token count stays a SURFACE measurement.
@@ -64,6 +66,7 @@ async function statusText(env: ToolEnvironment, agent: Agent): Promise<string> {
     `  estimated context: ${estimated} / ${limit} (${Math.round((estimated / limit) * 100)}%)`,
     windowLine,
   ]
+  lines.push(...formatCostLines(sessionCostStats(events)))
   // Name the active preset (if any) with the thresholds it resolved to: the whole
   // point of a preset is that the user sees at a glance which tier is in effect.
   // The three numbers mirror kernelConfigFor's merge order — a same-name key in
@@ -92,7 +95,8 @@ async function statusText(env: ToolEnvironment, agent: Agent): Promise<string> {
   const nudge = turn.nudge
   if (nudge !== undefined) {
     const label = nudge.shouldInject ? (nudge.tier !== null ? `ACTIVE [T${nudge.tier}]` : 'ACTIVE') : 'idle'
-    lines.push(`  nudge: ${label} — ${nudge.reason}`)
+    const candidateNote = nudge.shouldInject ? ' (kernel candidate, before host filters)' : ''
+    lines.push(`  nudge: ${label} — ${nudge.reason}${candidateNote}`)
     if (!nudge.shouldInject) {
       const maxPct = config.nudge.maxContextLimitPct
       const toNudge = Math.max(0, Math.round(maxPct * limit - estimated))

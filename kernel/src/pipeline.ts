@@ -2,6 +2,7 @@ import type { CompressionState, CoreMessage, NudgeDecision } from "./types.js";
 import type { ProtectedSetSnapshot } from "./protected.js";
 
 export interface PipelineContext {
+  readonly acceptNudge?: (decision: NudgeDecision, state: CompressionState) => boolean;
   readonly config: import("./types.js").Config;
   readonly tokenCount: number;
   /** Where tokenCount came from (see ProcessTurnInput.tokenCountSource):

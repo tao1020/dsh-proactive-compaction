@@ -34,10 +34,14 @@ test('client bundle registers the Context insights conversation tab only', () =>
   assert.ok(mod.inject.includes('connection'), 'dashboard RPC needs the connection service')
 
   const registrations: Array<{ options: { name: string; id?: string; key?: string; label?: () => string }; component: unknown }> = []
+  const locales: Array<Record<string, Record<string, string>>> = []
   const ctx = {
     locale: {
       bind: () => (key: string) => key,
-      register: () => () => {},
+      register: (_ns: string, tables: Record<string, Record<string, string>>) => {
+        locales.push(tables)
+        return () => {}
+      },
     },
     effect: (fn: () => unknown) => fn(),
     slots: {
@@ -68,4 +72,17 @@ test('client bundle registers the Context insights conversation tab only', () =>
   const rendered = (element.type as (props: unknown) => any)(element.props)
   assert.equal(rendered.type, 'div')
   assert.equal(rendered.props.className, 'acp-dash')
+
+  const locale = locales[0]
+  assert.ok(locale?.zh && locale?.en, 'zh and en locale tables registered')
+  assert.match(locale!.zh.paramModelLimitHint, /正整数/)
+  assert.match(locale!.zh.paramModelLimitHint, /256000/)
+  assert.match(locale!.zh.paramModelLimitHint, /覆盖自动识别/)
+  assert.match(locale!.zh.paramModelLimitHint, /自行预留输出/)
+  assert.match(locale!.zh.paramIntError, /正整数/)
+  assert.match(locale!.en.paramModelLimitHint, /positive integer/i)
+  assert.match(locale!.en.paramModelLimitHint, /256000/)
+  assert.match(locale!.en.paramModelLimitHint, /overrides automatic detection/i)
+  assert.match(locale!.en.paramModelLimitHint, /reserve them yourself/i)
+  assert.match(locale!.en.paramIntError, /positive integer/i)
 })

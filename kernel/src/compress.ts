@@ -127,6 +127,8 @@ export interface CompressionCore {
 }
 
 export interface ProcessTurnInput {
+  /** Host eligibility check after recommendation, before recording a delivery. */
+  acceptNudge?: PipelineContext["acceptNudge"];
   messages: CoreMessage[];
   state: CompressionState;
   config: Config;
@@ -1159,6 +1161,7 @@ export function createCore(ports: Ports = {}): CompressionCore {
     const ctx: PipelineContext = {
       config: input.config,
       tokenCount: input.tokenCount,
+      acceptNudge: input.acceptNudge,
       tokenCountSource: input.tokenCountSource,
       countTokens,
       contentStore,
@@ -1239,6 +1242,7 @@ export function createCore(ports: Ports = {}): CompressionCore {
     const ctx: PipelineContext = {
       config: input.config,
       tokenCount: input.tokenCount,
+      acceptNudge: input.acceptNudge,
       tokenCountSource: input.tokenCountSource,
       countTokens,
       contentStore,
@@ -1764,6 +1768,10 @@ const nudgeNode: PipelineNode = {
       countTokens: ctx.countTokens,
     });
 
+    if (nudge.shouldInject && ctx.acceptNudge?.(nudge, io.state) === false) {
+      nudge.shouldInject = false;
+      nudge.reason = "Deferred by host eligibility check";
+    }
     let stamped = { ...io.state.nudge };
 
     // #3674: every nudge reference is a LOW-WATER mark — it may only ride
@@ -1836,7 +1844,8 @@ const nudgeNode: PipelineNode = {
       // the first applyCompression after this fire compares its harvest
       // against this number to detect a non-draining T1 channel.
       if (nudge.tier === 1 && nudge.breakdown) {
-        stamped.lastT1FirePending = nudge.breakdown.pendingT1;
+        // A host may only show a subset of the kernel's eligible backlog.
+        stamped.lastT1FirePending = nudge.breakdown.offeredT1 ?? nudge.breakdown.pendingT1;
       }
     }
 
