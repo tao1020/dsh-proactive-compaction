@@ -25,6 +25,9 @@ permissions:
 
 jobs:
   publish:
+    # The npm package belongs to the upstream repository. Fork tags produce a
+    # GitHub Release manually; they must not attempt an OIDC publish.
+    if: github.repository == 'JiewiW/dsh-proactive-compaction'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
