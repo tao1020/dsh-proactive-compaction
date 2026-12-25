@@ -4,7 +4,7 @@ A context-compaction backend for [DeepSeek Harness](https://github.com/deepseek-
 
 Forked early on from [ranxianglei/billion-context](https://github.com/ranxianglei/billion-context) and maintained independently here since: the compaction kernel [acp-kernel](https://github.com/ranxianglei/acp-kernel) is vendored as-is in `kernel/`, and the DeepSeek Harness adapter layer (`src/`) is original work in this repo.
 
-> Version 0.10.2, still under development; DeepSeek Harness itself is also in public beta. Not for production use — later versions may introduce breaking changes.
+> Version 0.11.0, still under development; DeepSeek Harness itself is also in public beta. Not for production use — later versions may introduce breaking changes.
 
 [中文](./README.md)
 
@@ -21,17 +21,17 @@ The one exception: when the provider explicitly reports that the context window 
 
 ## Install
 
-Requires Node >= 20. Verified on this machine with DSH 0.4.0-alpha.1; earlier DSH lines have not been verified here, and the peer range stays on `>=0.4.0-alpha.1 <0.5.0-0`. The recommended way is the bundle, which needs no manual configuration:
+Requires Node >= 20. Verified on this machine with DSH 0.4.0-alpha.1; earlier DSH lines have not been verified here, and the peer range stays on `>=0.4.0-alpha.1 <0.5.0-0`. New versions of this fork are installed from a GitHub tag (the npm package of the same name is still published by upstream). The bundle needs no manual configuration:
 
 ```bash
-dsh plugin --profile web add dsh-proactive-compaction
+dsh plugin --profile web add github:tao1020/dsh-proactive-compaction#v0.11.0
 ```
 
 This adds the package and [cordis.patch.yml](cordis.patch.yml) to the profile's composition layer. The patch does two things: it disables `compaction-basic` (a realm can host only one `ctx.compaction` backend), and it mounts this engine on the host plane, so the four tools below, the `/acp-prune` command, nudges, and the prompt section apply to every mode in that profile.
 
 Restart `dsh`, then open a new session and run `/acp-prune status` or have the model call `acp_status`. A block ledger in the output means the engine is mounted.
 
-A plain `npm install dsh-proactive-compaction` installs the package without touching the profile, so you need to write the composition lines yourself:
+`dist/` is committed to the repo, so installing from a git source needs no build step. The npm package of the same name is published by upstream; a plain `npm install dsh-proactive-compaction` installs that package without touching the profile, so you need to write the composition lines yourself:
 
 ```yaml
 - id: compaction-basic
@@ -40,12 +40,6 @@ A plain `npm install dsh-proactive-compaction` installs the package without touc
 - insert:
     - id: compaction-acp
       name: 'dsh-proactive-compaction'
-```
-
-`dist/` is committed to the repo, so installing from a git source needs no build step:
-
-```bash
-dsh plugin --profile web add github:tao1020/dsh-proactive-compaction#v0.10.2
 ```
 
 Install prerequisites, custom composition lines, and verification steps are in [docs/INSTALL.md](docs/INSTALL.md).
