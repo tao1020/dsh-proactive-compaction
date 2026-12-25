@@ -6,279 +6,6 @@ import {
   ManualCompactionError
 } from "@deepseek-ai/dsh-compaction";
 
-// kernel/dist/chunk-QVKD5OUY.js
-import { createRequire } from "module";
-var REF_WIDTH = 5;
-var MIN_INDEX = 1;
-var MAX_INDEX = 9999999;
-var REF_PATTERN = /^m0*(\d{1,7})$/;
-var CONTENT_HASH_ID_RE = /^h_[0-9a-f]{16}(?:_\d+)?(?:#.*)?$/;
-var BLOCKED_REF = "BLOCKED";
-function indexToRef(index) {
-  if (!Number.isInteger(index) || index < MIN_INDEX || index > MAX_INDEX) {
-    throw new RangeError(
-      `ref index out of bounds: ${index} (allowed ${MIN_INDEX}-${MAX_INDEX})`
-    );
-  }
-  return `m${String(index).padStart(REF_WIDTH, "0")}`;
-}
-function refToIndex(ref) {
-  const match = REF_PATTERN.exec(ref.trim().toLowerCase());
-  if (!match) return null;
-  const index = Number(match[1]);
-  if (index < MIN_INDEX || index > MAX_INDEX) return null;
-  return index;
-}
-function refForRaw(map, rawId) {
-  return map.byRaw[rawId] ?? null;
-}
-function orderedRefPair(startRef, endRef) {
-  const a = refToIndex(startRef);
-  const b = refToIndex(endRef);
-  if (a !== null && b !== null && b < a) return [endRef, startRef];
-  return [startRef, endRef];
-}
-function assignRefs(messages, options) {
-  const map = {
-    byRaw: { ...options.existing.byRaw },
-    byRef: { ...options.existing.byRef }
-  };
-  let cursor = Number.isInteger(options.nextIndex) && options.nextIndex >= MIN_INDEX ? options.nextIndex : MIN_INDEX;
-  let newlyAssigned = 0;
-  const migratedIds = [];
-  const siblingProtected = /* @__PURE__ */ new Set();
-  for (const message of messages) {
-    if (!message.id || options.shouldSkip?.(message)) continue;
-    if (options.isProtected?.(message)) siblingProtected.add(message.id);
-  }
-  for (const message of messages) {
-    if (!message.id || options.shouldSkip?.(message)) continue;
-    if (options.egressPlaneOn === true && CONTENT_HASH_ID_RE.test(message.id)) {
-      throw new Error(
-        `rid-channel identity violation: message id ${message.id} is a content hash on the egress plane; the egress plane must stamp rid identity (not h_) (#8797)`
-      );
-    }
-    const protectedNow = options.isProtected?.(message) ?? false;
-    const prev = map.byRaw[message.id];
-    if (prev) {
-      if (prev === BLOCKED_REF && !protectedNow && !siblingProtected.has(message.id)) {
-        delete map.byRaw[message.id];
-        migratedIds.push(message.id);
-      } else continue;
-    }
-    if (protectedNow) {
-      map.byRaw[message.id] = BLOCKED_REF;
-      continue;
-    }
-    const ledgerSeq = message.ledgerSeq;
-    if (typeof ledgerSeq === "number" && Number.isInteger(ledgerSeq) && ledgerSeq >= MIN_INDEX && ledgerSeq <= MAX_INDEX) {
-      const text = indexToRef(ledgerSeq);
-      if (!map.byRef[text]) {
-        map.byRaw[message.id] = text;
-        map.byRef[text] = message.id;
-        newlyAssigned++;
-        if (ledgerSeq >= cursor) cursor = ledgerSeq + 1;
-        continue;
-      }
-    }
-    if (options.egressPlaneOn === true) {
-      throw new Error(
-        `rid-channel identity violation: message ${message.id} reached the kernel ref allocator without a usable ledgerSeq on the egress plane (ledgerSeq=${String(ledgerSeq)}); the flow-table rid is the sole numbering authority and the kernel must never mint its own ref number (#9029)`
-      );
-    }
-    const ref = allocateFreeRef(map, cursor);
-    cursor = ref.index + 1;
-    map.byRaw[message.id] = ref.text;
-    map.byRef[ref.text] = message.id;
-    newlyAssigned++;
-  }
-  return { map, nextIndex: cursor, newlyAssigned, migratedIds };
-}
-function allocateFreeRef(map, start) {
-  let candidate = Math.max(start, MIN_INDEX);
-  while (candidate <= MAX_INDEX) {
-    const text = indexToRef(candidate);
-    if (!map.byRef[text]) {
-      return { text, index: candidate };
-    }
-    candidate++;
-  }
-  throw new Error(
-    `ref capacity exhausted: cannot allocate beyond ${indexToRef(MAX_INDEX)}`
-  );
-}
-function highestUsedIndex(map) {
-  let highest = 0;
-  for (const ref of Object.values(map.byRaw)) {
-    const index = ref === BLOCKED_REF ? null : refToIndex(ref);
-    if (index !== null && index > highest) highest = index;
-  }
-  return highest;
-}
-var require2 = createRequire(import.meta.url);
-function defaultCountTokens(text) {
-  if (!text) return 0;
-  const cjk = text.match(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g);
-  const cjkCount = cjk?.length ?? 0;
-  return cjkCount + Math.ceil((text.length - cjkCount) / 4);
-}
-function thinkingTokenValue(thinking) {
-  return typeof thinking === "number" && Number.isFinite(thinking) && thinking > 0 ? thinking : 0;
-}
-function countMessageTokens(message, countTokens = defaultCountTokens) {
-  return countTokens(message.text ?? "") + thinkingTokenValue(message.thinkingTokens);
-}
-var COMPRESS_PHILOSOPHY = `Compression Philosophy:
-- All compression serves the primary task, but be frugal.
-- Context capacity is precious. Save context by compressing consumed outputs, not by avoiding tools.
-- Compress by need, not by percentage.
-- Work from summaries, not raw tool outputs. All listed ranges (user prompts, tool outputs, code, logs, exploration, intermediate steps) should be compressed to summary format \u2014 the ONLY exceptions are protected content, content the current step is actively using, or critical content you cannot reconstruct.`;
-var HOW_TO_COMPRESS_RULES = `HOW TO COMPRESS
-
-Your summary is the ONLY record of the replaced conversation: a later reader must continue the task WITHOUT the original, so capture every user request, experiment purpose, and work task in the range. It records the PAST as of this block's creation \u2014 label task state as history ("TASK AS OF THIS BLOCK: ..."), never as a live instruction to re-execute. Write plain text with real unicode characters; never copy \\uXXXX escape sequences or JSON-escaped fragments out of tool output.
-
-INTEGRITY \u2014 record facts and state only, never a simulated transcript of the dialogue: no Q&A lists, no "(answered)" claims. An answer not actually sent is PENDING; user questions are recorded as asked (with ref), never as answered.
-
-KEEP VERBATIM \u2014 never paraphrase or abbreviate these (ordered by priority \u2014 keep the top items when space is short):
-- Open objectives \u2014 any user-requested objective neither completed nor superseded by the end of the range gets a one-line \`Open objectives:\` entry with its message ref (\`Open objectives: refactor runner into eight arms (m00746)\`). open-objective STATUS is current (still-open vs completed/superseded) and must be tracked. When distilling, re-carry these lines verbatim from every source block's summary \u2014 last to drop, first to restore, at every tier.
-- Message refs of key anchors (\`m00420\`, \`m00510\u2013m00520\`) \u2014 they let you or a later reader jump back via decompress to the exact original.
-- User intent \u2014 quote short user messages verbatim ONLY WITH their message ref, e.g. \`User said (m00132): "ship it tonight"\`. Without a verifiable ref, paraphrase (\`user previously asked (paraphrased): ...\`) \u2014 never present a reconstructed phrase as a verbatim quote. When the message is too long to quote, preserve scope, constraints, priorities, acceptance criteria, and requested outcomes exactly.
-- Secrets and credentials \u2014 record ONLY a placeholder, never the real value (\`account ID: <ACCOUNT_ID_CN> (real value local-only)\`); tokens, passwords, API keys, and account IDs must not enter a summary in clear text.
-- Full file paths with line numbers, directory prefix on every mention (\`lib/hooks.ts:347\`, \`src/index.ts:12-18\`, \`gatenet_v3/model.py:45\`). Never abbreviate to a bare filename (\`hooks.ts\`, \`model.py\`) \u2014 they are ambiguous and cannot be grepped or decompressed-to later.
-- Function, class, and type signatures (exact names, params, return types) AND critical code lines that encode logic \u2014 the line that IS the finding, not just the function name (e.g. \`kv_keys += define_gate * a_key[i](emb)\` is more useful than "see model_kvnet.py").
-- Error messages and stack traces (exact text \u2014 you need the literal string to grep for it later).
-- Key details from reports and analyses \u2014 not just the conclusion. Keep the comparison numbers and the mechanism, not "X is worse" alone (write "1.76\xD7 PPL gap because KV store is static", not "KVNet underperforms").
-- Decisions and their rationale ("chose X over Y because Z" \u2014 the "because" is load-bearing; without it the decision looks arbitrary).
-- Constraints discovered ("must support Node 22", "no new dependencies", "AGENTS.md forbids \`as any\`").
-- Exact values: versions, config keys, thresholds, magic numbers.
-- The user's overall goal and its evolution \u2014 the big-picture objective plus pivots (e.g., "initially: fix bug X \u2192 pivoted to: refactor module Y after discovering root cause"), as it stood at the END of the range.
-- User characterization stays historical \u2014 when you record a user request or open work, write it as neutral fact: what the user asked for, how far it got, and what comes next (e.g. \`user asked for X (m0123); baseline measured 222 tok/s; next: profiling\`). NEVER describe the user as "impatient", "repeating or re-sending instructions", "currently asking", or "waiting for a reply" \u2014 even when the source conversation really did sound that way. Your summary will be read by a model whose context may contain no live user message at all; user-present phrasing teaches it to imagine "the user is here again, pushing". Tone survives only as ref-anchored attributed history (per the User-intent quote-fidelity rule above), never as a live "user is present now" signal.
-- Purpose behind each significant action \u2014 preserve not just what was done but why: the hypothesis behind each experiment, the question behind each exploration, the task goal behind each work action. Without purpose, the summary reads as disconnected technical steps with no through-line.
-- Open questions and unresolved TODOs \u2014 losing these changes what work appears to remain.
-- Media re-access handles \u2014 URLs and file IDs attached to the range (images or files referenced rather than inlined) MUST appear verbatim in the summary: after folding they are the only way to re-access the payload (decompress restores the original message itself). Preserve any \`MEDIA REFS\` section verbatim \u2014 never alter, reorder, or drop its entries.
-
-DROP \u2014 extract the signal, discard the vessel:
-- Verbose logs (build/test/\`npm\` output) once you have captured the error line or the result.
-- Duplicate file reads once the needed content is recorded.
-- Consumed exploration \u2014 search hits, agent return values, successful tool outputs \u2014 once you have extracted the facts you need (same rule as dead-ends, but nothing went wrong; the content is simply spent).
-- Dead-end exploration \u2014 but PRESERVE the lesson in one line: "tried X, failed because Y".
-- Back-and-forth discussion and self-corrections once the final position is captured (keep the outcome, drop the journey to it).
-- Repeated status checks (\`git status\`, \`ls\`) once state is known.
-
-For each significant item you DROP (scripts, reports, large analyses, long tool outputs), add a one-line CONTENT description of what it covers \u2014 not where it lives. Bad: "probe script at /path/probe_kvnet.py". Good: "probe_kvnet.py: tests n-gram baseline, generation quality, long-range dependency, position sensitivity, op pipeline, QUERY attention." This lets a later decompress target the right block by relevance, not by guessing locations.
-
-PRIORITY \u2014 when the summary must be compact, preserve in this order:
-1. User's overall goal, goal evolution, intent, and hard constraints (losing these changes the task).
-2. Decisions and rationale.
-3. Exact technical artifacts: paths, signatures, errors, values.
-4. Conclusions and key findings.
-5. Lessons learned: what failed and why.
-
-Write dense, scannable bullets \u2014 not narrative prose. If the range spans distinct concerns (request \u2192 findings \u2192 decision), group bullets under short thematic headers so a reader can scan to the part they need. Every line must earn its place. Do not mimic the style of existing summaries in context; follow these rules.
-
-SELF-CHECK before you submit the summary \u2014 answer each item yes/no; a "no" means fix the summary first:
-1. Open objectives: every still-open user request has its own \`Open objectives:\` line with a message ref, and status is explicit (open / completed / superseded).
-2. Anchors: key decisions and user quotes carry mNNNNN refs.
-3. Integrity: no Q&A list, no "(answered)" claim, no unsent reply recorded as sent.
-4. Secrets: no credential or account ID in clear text \u2014 placeholders only.
-5. Verbatim: paths carry line numbers, error strings are literal, exact values are unchanged.`;
-var TIER2_DISTILL_RULES = `TIER 2 COMPRESSION \u2014 DISTILLATION
-
-You are compressing historical summaries (not raw conversation). These summaries have already captured the details. Your job is to DISTILL them: extract only what matters for future work, discard the process.
-
-KEEP \u2014 these are the only things that survive distillation:
-- Decisions and their rationale ("chose X over Y because Z" \u2014 the "because" is load-bearing).
-- Final outcomes: version numbers shipped, PR numbers merged/closed, bugs fixed or deferred.
-- Key lessons: what failed and why ("tried X, failed because Y"). These prevent repeating mistakes.
-- Critical constraints discovered ("must support Node 22", "AGENTS.md forbids as any").
-- Design decisions with architectural impact ("chose compress-as-anchor over synthetic messages because prefix cache").
-- User quotes and task state only as attributed history: keep the source ref with any user quote; never carry an UNVERIFIED tier-1 "CURRENT TASK" claim forward as a live directive \u2014 relabel it "TASK AS OF THIS BLOCK". A ref-backed objective that no later source marks completed or superseded is not unverified: it carries in the \`Open objectives:\` entry (next bullet), not as a directive.
-- Open objectives \u2014 if ANY source block's summary names a user-requested objective that no later source block marks completed or superseded, the distilled summary MUST keep a one-line \`Open objectives:\` entry re-carrying each still-open objective verbatim with its original ref. They are the last thing to drop and the first thing to restore.
-- Media re-access handles \u2014 carry every entry of any source block's \`MEDIA REFS\` section verbatim (URLs/file IDs are re-access handles, not detail to distill away).
-- Whether content is OBSOLETE or SUPERSEDED \u2014 mark with one line: "[SUPERSEDED by PR #NNN]" or "[OBSOLETE: deleted in vX.Y.Z]". Do NOT keep the obsolete content's details \u2014 just the marker and reason.
-- Function/class/type names and module paths that are the SUBJECT of the work \u2014 e.g., "fixed filterCompressedRanges in prune.ts", "added SessionStateRegistry in state.ts". Not exact line numbers or full signatures \u2014 just enough to LOCATE the code without searching.
-- Exploration findings: if a block was exploratory with no decision, keep the CONCLUSION in one line ("explored X, not viable because Y"). Do not keep the exploration process.
-
-DROP \u2014 these were useful during the work but are no longer needed:
-- Exact line numbers, diffs, verbose function signatures, full code listings.
-- Build/deploy process details, test execution steps.
-- Review process details (who reviewed, what rounds, test counts).
-- Verbose logs, command output, intermediate debugging steps.
-
-FORMAT:
-- Start each distilled block with a source header line:
-  \`Source: bN+bM+... (XK\u2192YK tok, Zx). [original topic]\`
-  Example: \`Source: b5+b7 (56K+44K\u2192268 tok, 375x). [Tool-result recap + publish]\`
-- 3-5 bullet points per source block, each a self-contained fact.
-- Dense, scannable \u2014 no narrative prose.
-- Start with the outcome, not the process: "v1.13.0 shipped (7 PRs bundled)" not "implemented 7 PRs then reviewed then merged".
-- Cross-block synthesis: if multiple source blocks cover the same topic (same PR, same feature, same bug), MERGE them into a single group of bullets. Do not repeat the same fact from different blocks \u2014 keep it once under the most relevant source header.
-
-SIZE TARGET: 50-150 tokens per source block (excluding the header). If you can't fit it in 150 tokens, you're keeping too much process. If a block has nothing worth keeping (pure noise), output just the header followed by "[no actionable content]."`;
-var TIER3_CONDENSE_RULES = `TIER 3 COMPRESSION \u2014 ULTRA-CONDENSATION
-
-You are compressing distilled summaries (Tier 2) into ultra-condensed facts (Tier 3). The distilled summaries already contain only decisions and outcomes. Your job is to reduce them to bare factual references.
-
-PRIORITY \u2014 when a source block has more facts than the size target allows, keep in this order:
-1. Shipped outcomes (versions released, PRs merged) \u2014 these are permanent record.
-2. Open work \u2014 PRs/issues still pending AND still-open user-requested objectives (re-carry any source block's \`Open objectives:\` entries verbatim); these may need follow-up.
-3. Key decisions with architectural impact ("chose X over Y because Z").
-4. Critical constraints ("must support Node 22").
-5. Media re-access handles \u2014 carry any source block's \`MEDIA REFS\` entries verbatim when present; handles must survive condensation.
-Drop everything else. Tier 3 is a lookup index, not a knowledge base.
-
-FORMAT:
-- Start with a source header line:
-  \`Source: bN+bM+... (XK\u2192YK tok, Zx). [original topic]\`
-- Output 1-3 facts per source block. Each fact is a single line: subject + outcome.
-- No explanations, no rationale, no process \u2014 just the fact.
-- Format: "[PR/Issue/Version] \u2014 [outcome in \u22648 words]"
-- Merge related facts from different source blocks if they concern the same topic.
-
-EXAMPLES:
-- "v1.13.0 shipped \u2014 quality gate + GC fix (7 PRs)"
-- "PR #196 merged \u2014 preserve-first-user (supersedes #169)"
-- "Bug 1214 fixed \u2014 compress consumed all user messages"
-- "Objective (m00746) \u2014 eight-arm runner refactor, still open"
-- "Chose compress-as-anchor \u2014 prefix cache benefit over synthetic injection"
-- "Constraint: AGENTS.md forbids as any \u2014 never suppress types"
-
-DROP:
-- Multi-sentence context. If a fact needs >1 sentence, it's too detailed for Tier 3.
-- Lessons learned ("tried X, failed because Y") \u2014 drop UNLESS the failure is likely to recur and the block is <30 days old.
-- Design rationale details \u2014 keep the decision, drop the "because" unless it's a critical constraint.
-- Anything marked [OBSOLETE] or [SUPERSEDED] \u2014 drop entirely, note "[N blocks obsolete]" in the summary.
-
-SIZE TARGET: 30-60 tokens per source block (including header). For a batch of N source blocks, total output \u2248 N \xD7 40 tokens. If a source block has only one trivial fact, output just the header + one line.`;
-var defaultPrompts = Object.freeze({
-  compressPhilosophy: COMPRESS_PHILOSOPHY,
-  howToCompressRules: HOW_TO_COMPRESS_RULES,
-  tier2DistillRules: TIER2_DISTILL_RULES,
-  tier3CondenseRules: TIER3_CONDENSE_RULES
-});
-function isHighSurrogate(c) {
-  return c >= 55296 && c <= 56319;
-}
-function isLowSurrogate(c) {
-  return c >= 56320 && c <= 57343;
-}
-function clampPrefix(text, maxUnits) {
-  const cut = Math.min(maxUnits, text.length);
-  if (cut > 0 && isHighSurrogate(text.charCodeAt(cut - 1)))
-    return text.slice(0, cut - 1);
-  return text.slice(0, cut);
-}
-function clampWindow(text, start, end) {
-  let s = Math.max(0, Math.min(start, text.length));
-  let e = Math.min(text.length, Math.max(s, end));
-  if (s > 0 && isLowSurrogate(text.charCodeAt(s))) s += 1;
-  if (e > s && isHighSurrogate(text.charCodeAt(e - 1))) e -= 1;
-  return text.slice(s, Math.max(s, e));
-}
-function scrubLoneSurrogates(text) {
-  return text.replace(/[\ud800-\udbff](?![\udc00-\udfff])/g, "\uFFFD").replace(/(?<![\ud800-\udbff])[\udc00-\udfff]/g, "\uFFFD");
-}
-
 // kernel/dist/chunk-6ECDTFU5.js
 function createInitialState() {
   return {
@@ -1249,6 +976,279 @@ function isInlineDataUrl2(u) {
 }
 function isObjWith(v, key, value) {
   return typeof v === "object" && v !== null && v[key] === value;
+}
+
+// kernel/dist/chunk-QVKD5OUY.js
+import { createRequire } from "module";
+var REF_WIDTH = 5;
+var MIN_INDEX = 1;
+var MAX_INDEX = 9999999;
+var REF_PATTERN = /^m0*(\d{1,7})$/;
+var CONTENT_HASH_ID_RE = /^h_[0-9a-f]{16}(?:_\d+)?(?:#.*)?$/;
+var BLOCKED_REF = "BLOCKED";
+function indexToRef(index) {
+  if (!Number.isInteger(index) || index < MIN_INDEX || index > MAX_INDEX) {
+    throw new RangeError(
+      `ref index out of bounds: ${index} (allowed ${MIN_INDEX}-${MAX_INDEX})`
+    );
+  }
+  return `m${String(index).padStart(REF_WIDTH, "0")}`;
+}
+function refToIndex(ref) {
+  const match = REF_PATTERN.exec(ref.trim().toLowerCase());
+  if (!match) return null;
+  const index = Number(match[1]);
+  if (index < MIN_INDEX || index > MAX_INDEX) return null;
+  return index;
+}
+function refForRaw(map, rawId) {
+  return map.byRaw[rawId] ?? null;
+}
+function orderedRefPair(startRef, endRef) {
+  const a = refToIndex(startRef);
+  const b = refToIndex(endRef);
+  if (a !== null && b !== null && b < a) return [endRef, startRef];
+  return [startRef, endRef];
+}
+function assignRefs(messages, options) {
+  const map = {
+    byRaw: { ...options.existing.byRaw },
+    byRef: { ...options.existing.byRef }
+  };
+  let cursor = Number.isInteger(options.nextIndex) && options.nextIndex >= MIN_INDEX ? options.nextIndex : MIN_INDEX;
+  let newlyAssigned = 0;
+  const migratedIds = [];
+  const siblingProtected = /* @__PURE__ */ new Set();
+  for (const message of messages) {
+    if (!message.id || options.shouldSkip?.(message)) continue;
+    if (options.isProtected?.(message)) siblingProtected.add(message.id);
+  }
+  for (const message of messages) {
+    if (!message.id || options.shouldSkip?.(message)) continue;
+    if (options.egressPlaneOn === true && CONTENT_HASH_ID_RE.test(message.id)) {
+      throw new Error(
+        `rid-channel identity violation: message id ${message.id} is a content hash on the egress plane; the egress plane must stamp rid identity (not h_) (#8797)`
+      );
+    }
+    const protectedNow = options.isProtected?.(message) ?? false;
+    const prev = map.byRaw[message.id];
+    if (prev) {
+      if (prev === BLOCKED_REF && !protectedNow && !siblingProtected.has(message.id)) {
+        delete map.byRaw[message.id];
+        migratedIds.push(message.id);
+      } else continue;
+    }
+    if (protectedNow) {
+      map.byRaw[message.id] = BLOCKED_REF;
+      continue;
+    }
+    const ledgerSeq = message.ledgerSeq;
+    if (typeof ledgerSeq === "number" && Number.isInteger(ledgerSeq) && ledgerSeq >= MIN_INDEX && ledgerSeq <= MAX_INDEX) {
+      const text = indexToRef(ledgerSeq);
+      if (!map.byRef[text]) {
+        map.byRaw[message.id] = text;
+        map.byRef[text] = message.id;
+        newlyAssigned++;
+        if (ledgerSeq >= cursor) cursor = ledgerSeq + 1;
+        continue;
+      }
+    }
+    if (options.egressPlaneOn === true) {
+      throw new Error(
+        `rid-channel identity violation: message ${message.id} reached the kernel ref allocator without a usable ledgerSeq on the egress plane (ledgerSeq=${String(ledgerSeq)}); the flow-table rid is the sole numbering authority and the kernel must never mint its own ref number (#9029)`
+      );
+    }
+    const ref = allocateFreeRef(map, cursor);
+    cursor = ref.index + 1;
+    map.byRaw[message.id] = ref.text;
+    map.byRef[ref.text] = message.id;
+    newlyAssigned++;
+  }
+  return { map, nextIndex: cursor, newlyAssigned, migratedIds };
+}
+function allocateFreeRef(map, start) {
+  let candidate = Math.max(start, MIN_INDEX);
+  while (candidate <= MAX_INDEX) {
+    const text = indexToRef(candidate);
+    if (!map.byRef[text]) {
+      return { text, index: candidate };
+    }
+    candidate++;
+  }
+  throw new Error(
+    `ref capacity exhausted: cannot allocate beyond ${indexToRef(MAX_INDEX)}`
+  );
+}
+function highestUsedIndex(map) {
+  let highest = 0;
+  for (const ref of Object.values(map.byRaw)) {
+    const index = ref === BLOCKED_REF ? null : refToIndex(ref);
+    if (index !== null && index > highest) highest = index;
+  }
+  return highest;
+}
+var require2 = createRequire(import.meta.url);
+function defaultCountTokens(text) {
+  if (!text) return 0;
+  const cjk = text.match(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g);
+  const cjkCount = cjk?.length ?? 0;
+  return cjkCount + Math.ceil((text.length - cjkCount) / 4);
+}
+function thinkingTokenValue(thinking) {
+  return typeof thinking === "number" && Number.isFinite(thinking) && thinking > 0 ? thinking : 0;
+}
+function countMessageTokens(message, countTokens = defaultCountTokens) {
+  return countTokens(message.text ?? "") + thinkingTokenValue(message.thinkingTokens);
+}
+var COMPRESS_PHILOSOPHY = `Compression Philosophy:
+- All compression serves the primary task, but be frugal.
+- Context capacity is precious. Save context by compressing consumed outputs, not by avoiding tools.
+- Compress by need, not by percentage.
+- Work from summaries, not raw tool outputs. All listed ranges (user prompts, tool outputs, code, logs, exploration, intermediate steps) should be compressed to summary format \u2014 the ONLY exceptions are protected content, content the current step is actively using, or critical content you cannot reconstruct.`;
+var HOW_TO_COMPRESS_RULES = `HOW TO COMPRESS
+
+Your summary is the ONLY record of the replaced conversation: a later reader must continue the task WITHOUT the original, so capture every user request, experiment purpose, and work task in the range. It records the PAST as of this block's creation \u2014 label task state as history ("TASK AS OF THIS BLOCK: ..."), never as a live instruction to re-execute. Write plain text with real unicode characters; never copy \\uXXXX escape sequences or JSON-escaped fragments out of tool output.
+
+INTEGRITY \u2014 record facts and state only, never a simulated transcript of the dialogue: no Q&A lists, no "(answered)" claims. An answer not actually sent is PENDING; user questions are recorded as asked (with ref), never as answered.
+
+KEEP VERBATIM \u2014 never paraphrase or abbreviate these (ordered by priority \u2014 keep the top items when space is short):
+- Open objectives \u2014 any user-requested objective neither completed nor superseded by the end of the range gets a one-line \`Open objectives:\` entry with its message ref (\`Open objectives: refactor runner into eight arms (m00746)\`). open-objective STATUS is current (still-open vs completed/superseded) and must be tracked. When distilling, re-carry these lines verbatim from every source block's summary \u2014 last to drop, first to restore, at every tier.
+- Message refs of key anchors (\`m00420\`, \`m00510\u2013m00520\`) \u2014 they let you or a later reader jump back via decompress to the exact original.
+- User intent \u2014 quote short user messages verbatim ONLY WITH their message ref, e.g. \`User said (m00132): "ship it tonight"\`. Without a verifiable ref, paraphrase (\`user previously asked (paraphrased): ...\`) \u2014 never present a reconstructed phrase as a verbatim quote. When the message is too long to quote, preserve scope, constraints, priorities, acceptance criteria, and requested outcomes exactly.
+- Secrets and credentials \u2014 record ONLY a placeholder, never the real value (\`account ID: <ACCOUNT_ID_CN> (real value local-only)\`); tokens, passwords, API keys, and account IDs must not enter a summary in clear text.
+- Full file paths with line numbers, directory prefix on every mention (\`lib/hooks.ts:347\`, \`src/index.ts:12-18\`, \`gatenet_v3/model.py:45\`). Never abbreviate to a bare filename (\`hooks.ts\`, \`model.py\`) \u2014 they are ambiguous and cannot be grepped or decompressed-to later.
+- Function, class, and type signatures (exact names, params, return types) AND critical code lines that encode logic \u2014 the line that IS the finding, not just the function name (e.g. \`kv_keys += define_gate * a_key[i](emb)\` is more useful than "see model_kvnet.py").
+- Error messages and stack traces (exact text \u2014 you need the literal string to grep for it later).
+- Key details from reports and analyses \u2014 not just the conclusion. Keep the comparison numbers and the mechanism, not "X is worse" alone (write "1.76\xD7 PPL gap because KV store is static", not "KVNet underperforms").
+- Decisions and their rationale ("chose X over Y because Z" \u2014 the "because" is load-bearing; without it the decision looks arbitrary).
+- Constraints discovered ("must support Node 22", "no new dependencies", "AGENTS.md forbids \`as any\`").
+- Exact values: versions, config keys, thresholds, magic numbers.
+- The user's overall goal and its evolution \u2014 the big-picture objective plus pivots (e.g., "initially: fix bug X \u2192 pivoted to: refactor module Y after discovering root cause"), as it stood at the END of the range.
+- User characterization stays historical \u2014 when you record a user request or open work, write it as neutral fact: what the user asked for, how far it got, and what comes next (e.g. \`user asked for X (m0123); baseline measured 222 tok/s; next: profiling\`). NEVER describe the user as "impatient", "repeating or re-sending instructions", "currently asking", or "waiting for a reply" \u2014 even when the source conversation really did sound that way. Your summary will be read by a model whose context may contain no live user message at all; user-present phrasing teaches it to imagine "the user is here again, pushing". Tone survives only as ref-anchored attributed history (per the User-intent quote-fidelity rule above), never as a live "user is present now" signal.
+- Purpose behind each significant action \u2014 preserve not just what was done but why: the hypothesis behind each experiment, the question behind each exploration, the task goal behind each work action. Without purpose, the summary reads as disconnected technical steps with no through-line.
+- Open questions and unresolved TODOs \u2014 losing these changes what work appears to remain.
+- Media re-access handles \u2014 URLs and file IDs attached to the range (images or files referenced rather than inlined) MUST appear verbatim in the summary: after folding they are the only way to re-access the payload (decompress restores the original message itself). Preserve any \`MEDIA REFS\` section verbatim \u2014 never alter, reorder, or drop its entries.
+
+DROP \u2014 extract the signal, discard the vessel:
+- Verbose logs (build/test/\`npm\` output) once you have captured the error line or the result.
+- Duplicate file reads once the needed content is recorded.
+- Consumed exploration \u2014 search hits, agent return values, successful tool outputs \u2014 once you have extracted the facts you need (same rule as dead-ends, but nothing went wrong; the content is simply spent).
+- Dead-end exploration \u2014 but PRESERVE the lesson in one line: "tried X, failed because Y".
+- Back-and-forth discussion and self-corrections once the final position is captured (keep the outcome, drop the journey to it).
+- Repeated status checks (\`git status\`, \`ls\`) once state is known.
+
+For each significant item you DROP (scripts, reports, large analyses, long tool outputs), add a one-line CONTENT description of what it covers \u2014 not where it lives. Bad: "probe script at /path/probe_kvnet.py". Good: "probe_kvnet.py: tests n-gram baseline, generation quality, long-range dependency, position sensitivity, op pipeline, QUERY attention." This lets a later decompress target the right block by relevance, not by guessing locations.
+
+PRIORITY \u2014 when the summary must be compact, preserve in this order:
+1. User's overall goal, goal evolution, intent, and hard constraints (losing these changes the task).
+2. Decisions and rationale.
+3. Exact technical artifacts: paths, signatures, errors, values.
+4. Conclusions and key findings.
+5. Lessons learned: what failed and why.
+
+Write dense, scannable bullets \u2014 not narrative prose. If the range spans distinct concerns (request \u2192 findings \u2192 decision), group bullets under short thematic headers so a reader can scan to the part they need. Every line must earn its place. Do not mimic the style of existing summaries in context; follow these rules.
+
+SELF-CHECK before you submit the summary \u2014 answer each item yes/no; a "no" means fix the summary first:
+1. Open objectives: every still-open user request has its own \`Open objectives:\` line with a message ref, and status is explicit (open / completed / superseded).
+2. Anchors: key decisions and user quotes carry mNNNNN refs.
+3. Integrity: no Q&A list, no "(answered)" claim, no unsent reply recorded as sent.
+4. Secrets: no credential or account ID in clear text \u2014 placeholders only.
+5. Verbatim: paths carry line numbers, error strings are literal, exact values are unchanged.`;
+var TIER2_DISTILL_RULES = `TIER 2 COMPRESSION \u2014 DISTILLATION
+
+You are compressing historical summaries (not raw conversation). These summaries have already captured the details. Your job is to DISTILL them: extract only what matters for future work, discard the process.
+
+KEEP \u2014 these are the only things that survive distillation:
+- Decisions and their rationale ("chose X over Y because Z" \u2014 the "because" is load-bearing).
+- Final outcomes: version numbers shipped, PR numbers merged/closed, bugs fixed or deferred.
+- Key lessons: what failed and why ("tried X, failed because Y"). These prevent repeating mistakes.
+- Critical constraints discovered ("must support Node 22", "AGENTS.md forbids as any").
+- Design decisions with architectural impact ("chose compress-as-anchor over synthetic messages because prefix cache").
+- User quotes and task state only as attributed history: keep the source ref with any user quote; never carry an UNVERIFIED tier-1 "CURRENT TASK" claim forward as a live directive \u2014 relabel it "TASK AS OF THIS BLOCK". A ref-backed objective that no later source marks completed or superseded is not unverified: it carries in the \`Open objectives:\` entry (next bullet), not as a directive.
+- Open objectives \u2014 if ANY source block's summary names a user-requested objective that no later source block marks completed or superseded, the distilled summary MUST keep a one-line \`Open objectives:\` entry re-carrying each still-open objective verbatim with its original ref. They are the last thing to drop and the first thing to restore.
+- Media re-access handles \u2014 carry every entry of any source block's \`MEDIA REFS\` section verbatim (URLs/file IDs are re-access handles, not detail to distill away).
+- Whether content is OBSOLETE or SUPERSEDED \u2014 mark with one line: "[SUPERSEDED by PR #NNN]" or "[OBSOLETE: deleted in vX.Y.Z]". Do NOT keep the obsolete content's details \u2014 just the marker and reason.
+- Function/class/type names and module paths that are the SUBJECT of the work \u2014 e.g., "fixed filterCompressedRanges in prune.ts", "added SessionStateRegistry in state.ts". Not exact line numbers or full signatures \u2014 just enough to LOCATE the code without searching.
+- Exploration findings: if a block was exploratory with no decision, keep the CONCLUSION in one line ("explored X, not viable because Y"). Do not keep the exploration process.
+
+DROP \u2014 these were useful during the work but are no longer needed:
+- Exact line numbers, diffs, verbose function signatures, full code listings.
+- Build/deploy process details, test execution steps.
+- Review process details (who reviewed, what rounds, test counts).
+- Verbose logs, command output, intermediate debugging steps.
+
+FORMAT:
+- Start each distilled block with a source header line:
+  \`Source: bN+bM+... (XK\u2192YK tok, Zx). [original topic]\`
+  Example: \`Source: b5+b7 (56K+44K\u2192268 tok, 375x). [Tool-result recap + publish]\`
+- 3-5 bullet points per source block, each a self-contained fact.
+- Dense, scannable \u2014 no narrative prose.
+- Start with the outcome, not the process: "v1.13.0 shipped (7 PRs bundled)" not "implemented 7 PRs then reviewed then merged".
+- Cross-block synthesis: if multiple source blocks cover the same topic (same PR, same feature, same bug), MERGE them into a single group of bullets. Do not repeat the same fact from different blocks \u2014 keep it once under the most relevant source header.
+
+SIZE TARGET: 50-150 tokens per source block (excluding the header). If you can't fit it in 150 tokens, you're keeping too much process. If a block has nothing worth keeping (pure noise), output just the header followed by "[no actionable content]."`;
+var TIER3_CONDENSE_RULES = `TIER 3 COMPRESSION \u2014 ULTRA-CONDENSATION
+
+You are compressing distilled summaries (Tier 2) into ultra-condensed facts (Tier 3). The distilled summaries already contain only decisions and outcomes. Your job is to reduce them to bare factual references.
+
+PRIORITY \u2014 when a source block has more facts than the size target allows, keep in this order:
+1. Shipped outcomes (versions released, PRs merged) \u2014 these are permanent record.
+2. Open work \u2014 PRs/issues still pending AND still-open user-requested objectives (re-carry any source block's \`Open objectives:\` entries verbatim); these may need follow-up.
+3. Key decisions with architectural impact ("chose X over Y because Z").
+4. Critical constraints ("must support Node 22").
+5. Media re-access handles \u2014 carry any source block's \`MEDIA REFS\` entries verbatim when present; handles must survive condensation.
+Drop everything else. Tier 3 is a lookup index, not a knowledge base.
+
+FORMAT:
+- Start with a source header line:
+  \`Source: bN+bM+... (XK\u2192YK tok, Zx). [original topic]\`
+- Output 1-3 facts per source block. Each fact is a single line: subject + outcome.
+- No explanations, no rationale, no process \u2014 just the fact.
+- Format: "[PR/Issue/Version] \u2014 [outcome in \u22648 words]"
+- Merge related facts from different source blocks if they concern the same topic.
+
+EXAMPLES:
+- "v1.13.0 shipped \u2014 quality gate + GC fix (7 PRs)"
+- "PR #196 merged \u2014 preserve-first-user (supersedes #169)"
+- "Bug 1214 fixed \u2014 compress consumed all user messages"
+- "Objective (m00746) \u2014 eight-arm runner refactor, still open"
+- "Chose compress-as-anchor \u2014 prefix cache benefit over synthetic injection"
+- "Constraint: AGENTS.md forbids as any \u2014 never suppress types"
+
+DROP:
+- Multi-sentence context. If a fact needs >1 sentence, it's too detailed for Tier 3.
+- Lessons learned ("tried X, failed because Y") \u2014 drop UNLESS the failure is likely to recur and the block is <30 days old.
+- Design rationale details \u2014 keep the decision, drop the "because" unless it's a critical constraint.
+- Anything marked [OBSOLETE] or [SUPERSEDED] \u2014 drop entirely, note "[N blocks obsolete]" in the summary.
+
+SIZE TARGET: 30-60 tokens per source block (including header). For a batch of N source blocks, total output \u2248 N \xD7 40 tokens. If a source block has only one trivial fact, output just the header + one line.`;
+var defaultPrompts = Object.freeze({
+  compressPhilosophy: COMPRESS_PHILOSOPHY,
+  howToCompressRules: HOW_TO_COMPRESS_RULES,
+  tier2DistillRules: TIER2_DISTILL_RULES,
+  tier3CondenseRules: TIER3_CONDENSE_RULES
+});
+function isHighSurrogate(c) {
+  return c >= 55296 && c <= 56319;
+}
+function isLowSurrogate(c) {
+  return c >= 56320 && c <= 57343;
+}
+function clampPrefix(text, maxUnits) {
+  const cut = Math.min(maxUnits, text.length);
+  if (cut > 0 && isHighSurrogate(text.charCodeAt(cut - 1)))
+    return text.slice(0, cut - 1);
+  return text.slice(0, cut);
+}
+function clampWindow(text, start, end) {
+  let s = Math.max(0, Math.min(start, text.length));
+  let e = Math.min(text.length, Math.max(s, end));
+  if (s > 0 && isLowSurrogate(text.charCodeAt(s))) s += 1;
+  if (e > s && isHighSurrogate(text.charCodeAt(e - 1))) e -= 1;
+  return text.slice(s, Math.max(s, e));
+}
+function scrubLoneSurrogates(text) {
+  return text.replace(/[\ud800-\udbff](?![\udc00-\udfff])/g, "\uFFFD").replace(/(?<![\ud800-\udbff])[\udc00-\udfff]/g, "\uFFFD");
 }
 
 // kernel/dist/index.js
@@ -12097,7 +12097,7 @@ async function handleCompress(env, args, exec) {
 ${[...warningLines, footer].filter((line) => line !== "").join("\n")}` };
 }
 var decompressParameters = {
-  blockId: { type: "string", required: true, description: "Block id: the kernel block ref `bN` shown by acp_status (e.g. b1), a compaction id / prefix from search_context, or log:N from an ACP log excerpt (follow its UTF-16 offset; limit does not apply)." },
+  blockId: { type: "string", required: true, description: "Block id: the kernel block ref `bN` shown by acp_status (e.g. b1), or a compaction id / prefix from search_context." },
   offset: { type: "integer", description: "Start position in the block's message list (default 0). Blocks are paged by size \u2014 each page stays under the host tool-result trim budget (up to 100 messages) \u2014 so follow the continue hint in the result to walk the rest." },
   limit: { type: "integer", description: "Messages per page (default 100; values above 100 are capped to 100). Pages are also bounded by a character budget, so long messages return fewer than this per call." }
 };

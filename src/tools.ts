@@ -1231,7 +1231,7 @@ async function handleCompress(env: ToolEnvironment, args: CompressArgs, exec: To
 }
 
 const decompressParameters = {
-  blockId: { type: 'string' as const, required: true, description: 'Block id: the kernel block ref `bN` shown by acp_status (e.g. b1), a compaction id / prefix from search_context, or log:N from an ACP log excerpt (follow its UTF-16 offset; limit does not apply).' },
+  blockId: { type: 'string' as const, required: true, description: 'Block id: the kernel block ref `bN` shown by acp_status (e.g. b1), or a compaction id / prefix from search_context.' },
   offset: { type: 'integer' as const, description: 'Start position in the block\'s message list (default 0). Blocks are paged by size — each page stays under the host tool-result trim budget (up to 100 messages) — so follow the continue hint in the result to walk the rest.' },
   limit: { type: 'integer' as const, description: 'Messages per page (default 100; values above 100 are capped to 100). Pages are also bounded by a character budget, so long messages return fewer than this per call.' },
 } as const
