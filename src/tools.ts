@@ -49,6 +49,7 @@ import {
 import { allLogMessages, attachmentsOfEvent, buildToolCallIndex, extractEventText, isAgentInstructionsRow, isCheckpointNode, isRealUserTurn, isSkillCatalogRow, surfaceCoreMessages, surfaceEventsOf, toolCallsOf } from './messages.ts'
 import { shadowedTokensViaMeter } from './host-tokens.ts'
 import { eventAtOf, sessionEventsOf } from './session-events.ts'
+import { logPage } from './tool-economy.ts'
 import { DEFAULT_RESOLVED, type ResolvedPrompts } from './prompts.ts'
 import type { SettingsCommandSurface } from './settings.ts'
 import type { PresetName } from './presets.ts'
@@ -1230,7 +1231,7 @@ async function handleCompress(env: ToolEnvironment, args: CompressArgs, exec: To
 }
 
 const decompressParameters = {
-  blockId: { type: 'string' as const, required: true, description: 'Block id: the kernel block ref `bN` shown by acp_status (e.g. b1), or a compaction id / prefix from search_context.' },
+  blockId: { type: 'string' as const, required: true, description: 'Block id: the kernel block ref `bN` shown by acp_status (e.g. b1), a compaction id / prefix from search_context, or log:N from an ACP log excerpt (follow its UTF-16 offset; limit does not apply).' },
   offset: { type: 'integer' as const, description: 'Start position in the block\'s message list (default 0). Blocks are paged by size — each page stays under the host tool-result trim budget (up to 100 messages) — so follow the continue hint in the result to walk the rest.' },
   limit: { type: 'integer' as const, description: 'Messages per page (default 100; values above 100 are capped to 100). Pages are also bounded by a character budget, so long messages return fewer than this per call.' },
 } as const
@@ -1257,6 +1258,7 @@ function resolveBlockId(session: Session, arg: string): string | null {
 function handleDecompress(_env: ToolEnvironment, rawArgs: DecompressArgs, exec: ToolRunContext): TextOutput {
   const args = unwrapEnvelope<DecompressArgs>(rawArgs)
   const session = requireAgent(exec).session
+  if (/^log:\d+$/.test(args.blockId)) return { text: logPage(session, args.blockId, args.offset) }
   const blockId = resolveBlockId(session, args.blockId)
   if (blockId === null) {
     return { text: `decompress: block "${args.blockId}" not found (see acp_status for the block list)` }
@@ -1544,7 +1546,7 @@ async function handleStatus(env: ToolEnvironment, rawArgs: StatusArgs, exec: Too
   if (args.scope === undefined) {
     const nudge = turn.nudge
     if (nudge !== undefined) {
-      lines.push('', `Nudge: ${nudge.shouldInject ? 'ACTIVE' : 'idle'} — ${nudge.reason}`)
+      lines.push('', `Nudge: ${nudge.shouldInject ? 'ACTIVE (kernel candidate, before host filters)' : 'idle'} — ${nudge.reason}`)
     }
     // Issue #60 P2: the model's only route to T2/T3 distillation is a LIVE
     // checkpoint seq — but acp_status (kernel buildStatusReport) is blind to

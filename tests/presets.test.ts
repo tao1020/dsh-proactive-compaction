@@ -187,8 +187,8 @@ test('config: the preset-resolved thresholds reach kernelConfigFor unchanged', (
   assert.equal(kernelConfig.nudge.minContextLimitPct, PRESETS.efficient.nudgeMinContextLimitPct)
   assert.equal(kernelConfig.nudge.maxContextLimitPct, PRESETS.efficient.nudgeMaxContextLimitPct)
   assert.equal(kernelConfig.nudge.emergencyThresholdPct, PRESETS.efficient.nudgeEmergencyThresholdPct)
-  // Unrelated kernel knobs keep their defaults (a preset touches only the three pcts).
-  assert.equal(kernelConfig.nudge.growthRatio, defaultConfig(128000).nudge.growthRatio)
+  // A preset touches only the three percentages, not DSH's growth policy.
+  assert.equal(kernelConfig.nudge.growthRatio, kernelConfigFor({ modelContextLimit: 128000 }).nudge.growthRatio)
 })
 
 test('config: a same-name key in coreOverrides.nudge outranks the preset (documented last merge)', () => {

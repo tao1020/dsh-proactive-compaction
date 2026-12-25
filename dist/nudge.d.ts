@@ -14,7 +14,7 @@ import { type KernelConfigInput } from './config.ts';
 import { type ResolvedPrompts } from './prompts.ts';
 /**
  * Guidance (COMPRESS_PHILOSOPHY / HOW_TO_COMPRESS_RULES / TIER2_DISTILL_RULES /
- * TIER3_CONDENSE_RULES) now rides in EVERY nudge. The former B6 "slim nudge"
+ * TIER3_CONDENSE_RULES) stays in full nudges. The former B6 "slim nudge"
  * step stripped these four blocks out to save ~6 KB per nudge, on the premise
  * that they already live in the system prompt. Long-session evidence disproved
  * that premise: the system prompt is a fixed prefix injected once, so a flash
@@ -65,6 +65,11 @@ export declare function meterMediaPriceResolver(agent: Agent, session: import('@
  * (acp-kernel #207) and the workaround is gone (rule 11).
  */
 export declare function rangeTable(session: import('@deepseek-ai/dsh-session').Session, kernelView: KernelRangeView, prompts?: ResolvedPrompts, mediaPriceOf?: MediaPriceOf): string;
+/** Sample only the few offered rows. A hint, never a cap on model-written text. */
+export declare function summaryBudget(tokens: number, sample: string, toolPct: number): number;
+export declare function cacheFriendlyBatch<T extends {
+    tokens: number;
+}>(rows: readonly T[], minimum: number): T[];
 /**
  * Compute a SURFACE-ONLY context breakdown for display, aligned with
  * `acp_status` (kernel `buildStatusReport`/`renderOverview`).

@@ -22,11 +22,13 @@ import {
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { AcpStateStore } from './state.ts'
-import { allLogMessages, isCheckpointNode, surfaceCoreMessages, surfaceEventsOf } from './messages.ts'
+import { activeCodeSeqs } from './active-code.ts'
+import { allLogMessages, extractEventText, isCheckpointNode, sourcePluginOf, surfaceCoreMessages, surfaceEventsOf } from './messages.ts'
 import {
   buildCompressibleSeqRanges,
   findOpenTurn,
   refOfSeq,
+  shadowedSeqsOf,
   summarySeqOfKernelBlock,
   surfaceSummary,
   type KernelRangeView,
@@ -34,13 +36,13 @@ import {
   type SeqCompressibleRange,
 } from './region.ts'
 import { mediaPriceViaMeter } from './host-tokens.ts'
-import { sessionEventsOf } from './session-events.ts'
+import { eventAtOf, sessionEventsOf } from './session-events.ts'
 import { kernelConfigFor, type KernelConfigInput } from './config.ts'
 import { DEFAULT_RESOLVED, renderTemplate, type ResolvedPrompts } from './prompts.ts'
 
 /**
  * Guidance (COMPRESS_PHILOSOPHY / HOW_TO_COMPRESS_RULES / TIER2_DISTILL_RULES /
- * TIER3_CONDENSE_RULES) now rides in EVERY nudge. The former B6 "slim nudge"
+ * TIER3_CONDENSE_RULES) stays in full nudges. The former B6 "slim nudge"
  * step stripped these four blocks out to save ~6 KB per nudge, on the premise
  * that they already live in the system prompt. Long-session evidence disproved
  * that premise: the system prompt is a fixed prefix injected once, so a flash
@@ -185,11 +187,19 @@ export function rangeTable(
     kernelView,
     mediaPriceOf === undefined ? {} : { mediaPriceOf },
   ).slice(0, 6)
+  return renderRanges(session, kernelView, prompts, ranges)
+}
+
+function renderRanges(
+  session: Agent['session'], kernelView: KernelRangeView, prompts: ResolvedPrompts,
+  ranges: readonly SeqCompressibleRange[],
+  budgets?: readonly number[],
+): string {
   // 零范围:给出中性陈述(2026-12-06)。旧行为是整块省略 return '',
   // 结果 nudge 只剩 "Compress with:" 没有范围上下文,模型无从判断是否有料可压。
   // 这里只陈述事实、不引导行为(用户选定"中性陈述"语气)。
   if (ranges.length === 0) return '\nNo compressible ranges to recommend on the current surface; no ranges are offered this time.'
-  const lines = ranges.map((range) =>
+  const lines = ranges.map((range, index) =>
     renderTemplate(prompts.rangeTable.line, {
       start: range.start,
       end: range.end,
@@ -207,7 +217,7 @@ export function rangeTable(
       media: mediaSuffixOf(range),
       composition: compositionSuffixOf(range),
       source: sourceSuffixOf(range),
-    }),
+    }) + (budgets ? ` · summary ~${budgets[index]} tok` : ''),
   )
   return [
     // 前导空串元素产生 nudge 中范围表前的唯一空行(§4:parts 层不再加分隔)。
@@ -215,6 +225,7 @@ export function rangeTable(
     renderTemplate(prompts.rangeTable.header, { surface: surfaceSummary(session) }),
     renderTemplate(prompts.rangeTable.title, { count: ranges.length }),
     ...lines,
+    ...(budgets ? ['Soft targets only. Preserve required details even if longer.'] : []),
     prompts.rangeTable.footer,
   ].join('\n')
 }
@@ -228,6 +239,66 @@ export function rangeTable(
  */
 function measuredTokenCount(agent: Agent, coreMessages: CoreMessage[]): number {
   return resolveTokenCount(agent, coreMessages)
+}
+
+/** Sample only the few offered rows. A hint, never a cap on model-written text. */
+export function summaryBudget(tokens: number, sample: string, toolPct: number): number {
+  const lines = sample.split('\n').map(s => s.trim()).filter(Boolean)
+  const dense = /```|\b(?:error|exception|failed|decision|TODO|class|function|interface|const|def)\b|决策|约束|错误|必须|未完成/i.test(sample)
+  const repetitive = lines.length >= 8 && new Set(lines.map(s => s.replace(/\d+/g, '#'))).size <= lines.length / 3
+  const ratio = dense ? 0.30 : repetitive ? 0.06 : toolPct >= 70 ? 0.12 : 0.20
+  const ceiling = dense ? 1800 : repetitive ? 240 : toolPct >= 70 ? 480 : 960
+  return Math.min(tokens, ceiling, Math.max(64, Math.round(tokens * ratio)))
+}
+
+function rowBudget(session: Agent['session'], row: SeqCompressibleRange): number {
+  const seqs = shadowedSeqsOf(session, row.start, row.end)
+  const sample = (seqs.length > 8 ? [...seqs.slice(0, 4), ...seqs.slice(-4)] : seqs).map(seq => {
+    const event = eventAtOf(session, seq)
+    const text = event ? extractEventText(event) : ''
+    return text.length > 2048 ? text.slice(0, 1024) + '\n' + text.slice(-1024) : text
+  }).join('\n')
+  return summaryBudget(row.tokens, sample, row.toolPct)
+}
+
+// Compare contiguous batches in surface order, not numeric seq order. Prefer a
+// later first rewrite only when it retains at least 90% of the best offer.
+export function cacheFriendlyBatch<T extends { tokens: number }>(rows: readonly T[], minimum: number): T[] {
+  let best = 0
+  let total = 0
+  const totals: number[] = []
+  for (let i = rows.length - 1; i >= 0; i--) {
+    total += rows[i]!.tokens - (rows[i + 6]?.tokens ?? 0)
+    best = Math.max(best, total)
+    totals[i] = total
+  }
+  for (let i = rows.length - 1; i >= 0; i--) {
+    if (totals[i]! >= Math.max(minimum, best * 0.9)) return rows.slice(i, i + 6)
+  }
+  return []
+}
+
+// Only reuse guidance that is still visible and recent. A short reminder
+// cannot authorize another short one, even across restart or fork.
+function recentFullReminder(events: ReturnType<typeof surfaceEventsOf>): boolean {
+  for (const event of events.slice(-64).reverse()) {
+    if (event.type !== 'user/message' || sourcePluginOf(event.data.source) !== 'acp-nudge') continue
+    return extractEventText(event).includes(DEFAULT_RESOLVED.nudge.guidance)
+  }
+  return false
+}
+
+const repeatPrompts: ResolvedPrompts = {
+  ...DEFAULT_RESOLVED,
+  nudge: {
+    ...DEFAULT_RESOLVED.nudge, breakdown: '', growth: '', tip: '',
+    guidance: 'HOW TO COMPRESS — follow the full rules above. Only fold consumed material. KEEP VERBATIM: open objectives with mN refs, constraints, decisions, full paths/lines, errors, exact values and media refs. Preserve progress, checks and next steps. Never include secrets or host state. Do not invent user quotes.',
+  },
+  rangeTable: {
+    ...DEFAULT_RESOLVED.rangeTable,
+    line: '{startRef}..{endRef} ~{tokens} tokens{media}{composition}{source}',
+    footer: 'Batch disjoint rows in compress({content:[{startSeq,endSeq,summary}]}). Copy mN endpoints exactly; refresh stale refs with acp_status. Never calculate endpoints.',
+  },
 }
 
 /**
@@ -322,31 +393,48 @@ export function buildNudge(
   const surfaceMessages = surfaceCoreMessages(surfaceEvents)
   const tokenCount = measuredTokenCount(agent, surfaceMessages)
   const config = kernelConfigFor(env)
-  const turn = env.kernel.processTurn({ messages: coreMessages, state, config, tokenCount })
+  const mediaPriceOf = meterMediaPriceResolver(agent, session)
+  const turnNumber = findOpenTurn(sessionEventsOf(session)) ?? 0
+  const defaults = env.prompts ?? DEFAULT_RESOLVED
+  function render(decision: NudgeDecision, live: CompressionState, prompts: ResolvedPrompts, table?: string) {
+    // The kernel sees the entire log. Only count visible messages here, and
+    // exclude checkpoint carriers already priced via the active block ledger.
+    const visible = surfaceCoreMessages(surfaceEvents.filter(event => !isCheckpointNode(event)))
+    decision.contextBreakdown = computeSurfaceBreakdown(live, visible, tokenCount, decision.contextBreakdown?.growth ?? 0)
+    return renderNudgeFromTemplates(decision, decision.breakdown.emergencyOverride === 1,
+      session, kernelRangeViewOf(decision, live), prompts, mediaPriceOf, table)
+  }
+  let prepared: string | undefined
+  const turn = env.kernel.processTurn({
+    messages: coreMessages, state, config, tokenCount,
+    acceptNudge(decision, live) {
+      const bd = decision.breakdown
+      if (!bd.emergencyOverride && lastNudgeTurn.get(session.id) === turnNumber) return false
+      if (decision.tier !== 1 || bd.overLimit || bd.emergencyOverride || bd.escalationBand) return true
+      const view = kernelRangeViewOf(decision, live)
+      const rows = buildCompressibleSeqRanges(session, view, { mediaPriceOf, activeCode: activeCodeSeqs(surfaceEvents) })
+        .filter(row => !row.userTurns && row.tokens > 0)
+      const standard = defaults.nudge === DEFAULT_RESOLVED.nudge && defaults.rangeTable === DEFAULT_RESOLVED.rangeTable
+      const brief = standard && recentFullReminder(surfaceEvents)
+      const prompts = brief ? repeatPrompts : defaults
+      // Gross mass is not savings. Charge the prompt and estimated summaries.
+      const floor = bd.minPressureBenefit ?? 0
+      const batch = cacheFriendlyBatch(rows, floor)
+      if (!batch.length) return false
+      const budgets = standard ? batch.map(row => rowBudget(session, row)) : undefined
+      prepared = render(decision, live, prompts, renderRanges(session, view, prompts, batch, budgets))
+      const gross = batch.reduce((sum, row) => sum + row.tokens, 0)
+      bd.offeredT1 = gross
+      const summaries = budgets?.reduce((sum, cost) => sum + cost, 0) ?? gross * 0.25
+      return floor === 0 || gross - summaries >= floor + defaultCountTokens(prepared)
+    },
+  })
   env.store.set(session, turn.state)
 
   const nudge = turn.nudge
   if (nudge === undefined || !nudge.shouldInject) return null
-  // Media-bearing spans are invisible to every text estimator, so their price
-  // comes from the host meter. Lazily: a media-free session never pays for a
-  // measurement (meterMediaPriceResolver only measures on first lookup).
-  const mediaPriceOf = meterMediaPriceResolver(agent, session)
-  // The kernel computed `contextBreakdown` from the FULL log (allLogMessages),
-  // so after any compression it reports HISTORICAL totals (a huge `tool` that
-  // is really the compressed-away originals). Override it with the visible
-  // surface + active-block summaries so the nudge line matches acp_status
-  // (which renders from `buildStatusReport` over the surface). Checkpoint
-  // summary nodes are excluded (they are not in any block's effectiveMessageIds
-  // and would double-count) — the same exclusion `/acp-prune` status applies. The
-  // breakdown is display-only and never drives injection, so this override is
-  // safe for the decision path.
-  const statusMessages = surfaceCoreMessages(
-    surfaceEvents.filter((event) => isCheckpointNode(event) === false),
-  )
-  nudge.contextBreakdown = computeSurfaceBreakdown(turn.state, statusMessages, tokenCount, nudge.contextBreakdown?.growth ?? 0)
   const emergency = nudge.breakdown?.emergencyOverride === 1
 
-  const turnNumber = findOpenTurn(sessionEventsOf(session)) ?? 0
   if (!emergency) {
     // Normal-pressure nudge: at most one per user turn (unchanged behavior).
     if (lastNudgeTurn.get(session.id) === turnNumber) return null
@@ -369,14 +457,7 @@ export function buildNudge(
     }
   }
 
-  const text = buildNudgeText(
-    nudge,
-    emergency,
-    session,
-    kernelRangeViewOf(nudge, turn.state),
-    env.prompts,
-    mediaPriceOf,
-  )
+  const text = prepared ?? render(nudge, turn.state, defaults)
   const message = createUserMessage({
     content: [{ type: 'text', text }],
     // V4 producer kind (issue #163): DSH ≥0.1.7's V4 admission rejects the
@@ -572,6 +653,7 @@ function renderNudgeFromTemplates(
   kernelView: KernelRangeView,
   prompts: ResolvedPrompts,
   mediaPriceOf?: MediaPriceOf,
+  table?: string,
 ): string {
   // Cap the reported percentage at 100: a broken measurement (e.g. response
   // pressure folded in) must never surface as an absurd "230%" to the model.
@@ -627,7 +709,7 @@ function renderNudgeFromTemplates(
     parts.push('', tierRules)
   } else {
     // Range table for non-tier nudges (DSH-specific: seq-based, not ref-ID-based).
-    parts.push(rangeTable(session, kernelView, prompts, mediaPriceOf))
+    parts.push(table ?? rangeTable(session, kernelView, prompts, mediaPriceOf))
   }
 
   // Batch-compress tip (from kernel's nudge-text.ts style). The array-form

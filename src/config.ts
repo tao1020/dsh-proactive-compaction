@@ -2,11 +2,8 @@
  * Kernel configuration assembly — the DSH counterpart of billion-context-pi's
  * `resolveConfig`: build acp-kernel's `Config` from adapter-level knobs.
  *
- * Defaults are deliberately the acp-kernel `defaultConfig` values (the same
- * defaults billion-context-pi ships: nudge window 45%–75%, emergency 95%,
- * growth ratio 5%, protected last messages 5). Every knob is optional — an
- * omitted value keeps the kernel default, so the behavior matches the Pi
- * adapter exactly unless a deployment opts out.
+ * DSH uses the kernel's growth cadence rather than a standing-mass trigger:
+ * protected host instructions can keep the meter high even after a good fold.
  *
  * NOTE: `AcpCompactionEngine` (src/index.ts) ships its own engine-level
  * defaults 0.70/0.85 for the two nudge thresholds on top of this layer, so an
@@ -47,7 +44,7 @@ export const DEFAULT_AMBIENT_MAX_CHARS = 600
 /** The kernel-facing knobs shared by the nudge path and the compress tool. */
 export interface KernelConfigInput {
   readonly modelContextLimit: number
-  /** Nudge window lower bound (usage fraction; validation only — the growth-driven trigger has no percentage floor). Kernel default: 0.45. */
+  /** Lower bound for first-sight and backlog bypasses, not ordinary growth. */
   readonly nudgeMinContextLimitPct?: number
   /** Nudge window upper bound — over-limit guarantee line. Kernel default: 0.75. */
   readonly nudgeMaxContextLimitPct?: number
@@ -68,22 +65,19 @@ export function kernelConfigFor(input: KernelConfigInput): Config {
   if (input.nudgeMaxContextLimitPct !== undefined) nudgePatch.maxContextLimitPct = input.nudgeMaxContextLimitPct
   if (input.nudgeEmergencyThresholdPct !== undefined) nudgePatch.emergencyThresholdPct = input.nudgeEmergencyThresholdPct
 
-  // coreOverrides 合并在后（同既有「用户覆盖最后落地」的口径）。
-  const overrides: Partial<Config> = {
+  return defaultConfig(input.modelContextLimit, {
     ...input.coreOverrides,
-  }
-  if (Object.keys(nudgePatch).length > 0 || input.coreOverrides?.nudge) {
-    // The engine always ships explicit pct defaults (0.70/0.85, see
-    // DEFAULT_CONFIG), so nudgePatch is never empty and the plain replace
-    // below used to discard coreOverrides.nudge entirely — the documented
-    // escape hatch was unreachable whenever the pct knobs were set. User
-    // overrides must land LAST so they win over both kernel defaults and
-    // the engine pct values.
-    overrides.nudge = {
+    nudge: {
       ...defaultConfig(input.modelContextLimit).nudge,
+      // Scale the ready backlog, not the pressure or emergency safety lines.
+      // Let the kernel pace repeats by growth instead of reissuing the full
+      // prompt each turn above 100K. Explicit composition always wins.
+      growthRatio: 0.2,
+      growthFloor: 50_000,
+      growthCap: 100_000,
+      absoluteFloor: { ratio: 0, minTokens: 0, stallRatio: 0.1 },
       ...nudgePatch,
       ...input.coreOverrides?.nudge,
-    }
-  }
-  return defaultConfig(input.modelContextLimit, overrides)
+    },
+  })
 }

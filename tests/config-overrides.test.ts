@@ -10,8 +10,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { defaultConfig } from 'acp-kernel'
-
 import { kernelConfigFor } from '../src/config.ts'
 
 test('coreOverrides.nudge wins over engine pct defaults and kernel base', () => {
@@ -47,8 +45,7 @@ test('same-key conflict: coreOverrides.nudge wins over explicit top-level pct kn
 })
 
 test('coreOverrides.nudge alone (no pct knobs) still reaches the kernel', () => {
-  // Exercises the `|| input.coreOverrides?.nudge` branch: pct patch empty,
-  // user section present. A direct call carries no engine defaults, so the
+  // A direct call carries no engine pct defaults, so the
   // untouched pct keys keep the KERNEL defaults here (0.75/0.95).
   const config = kernelConfigFor({
     modelContextLimit: 128000,
@@ -67,9 +64,6 @@ test('without coreOverrides the pct patch still applies over kernel defaults', (
   })
   assert.equal(config.nudge.maxContextLimitPct, 0.7)
   assert.equal(config.nudge.emergencyThresholdPct, 0.85)
-  // Untouched growth knobs keep the kernel defaults — referenced via
-  // defaultConfig rather than pinned literals so the merge behavior under test
-  // stays decoupled from any one acp-kernel version's constant.
-  assert.equal(config.nudge.growthFloor, defaultConfig(128000).nudge.growthFloor)
-  assert.equal(config.nudge.growthCap, defaultConfig(128000).nudge.growthCap)
+  assert.equal(config.nudge.growthFloor, 50000)
+  assert.equal(config.nudge.growthCap, 100000)
 })

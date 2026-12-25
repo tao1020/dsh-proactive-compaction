@@ -139,7 +139,7 @@ export interface AcpConfig {
     readonly autoTools: boolean;
     /** Register the `/acp-prune` command on `ctx.commands`. Default true. */
     readonly autoCommand: boolean;
-    /** Inject the nudge into `agent/pre-step` when the kernel recommends it. Default true. */
+    /** Enable nudges, exact read deduplication and reversible log excerpts. Default true. */
     readonly autoNudge: boolean;
     /**
      * Compression enforcement via PROMPT, not tool hiding (0.7.0). When the

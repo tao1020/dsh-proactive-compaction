@@ -488,6 +488,7 @@ export declare function refOfSeq(refs: KernelRangeView['refs'], seq: number): st
 export declare function buildCompressibleSeqRanges(session: Session, kernelView: KernelRangeView, opts?: {
     preserveRecent?: number;
     mediaPriceOf?: MediaPriceOf;
+    activeCode?: ReadonlySet<number>;
 }): SeqCompressibleRange[];
 /**
  * A compact human-readable description of the current surface for the model:
