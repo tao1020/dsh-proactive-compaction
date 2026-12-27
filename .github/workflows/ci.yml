@@ -90,3 +90,77 @@ jobs:
             git status --short -- dist
             exit 1
           fi
+
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Exercise both Mac architectures. Use the Intel pool for PRs and
+        # release builds; the daily run also executes on Apple Silicon.
+        os:
+          - ubuntu-22.04
+          - windows-2022
+          - ${{ github.event_name == 'schedule' && 'macos-latest' || 'macos-15-intel' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      ACP_NATIVE: required
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@v4
+        # Package the same text and embedded sources on Windows as on Unix.
+        env:
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: 'false'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --legacy-peer-deps
+      - name: Check Rust formatting and warnings
+        if: runner.os == 'Linux'
+        run: |
+          cargo fmt --manifest-path kernel/native/Cargo.toml --check
+          cargo clippy --manifest-path kernel/native/Cargo.toml --locked -- -D warnings
+      - run: npm run build:native
+      - run: npm run build
+      - name: Run all tests with Rust required
+        if: runner.os == 'Linux'
+        run: npm test
+      - name: Check native parity and long-session replay
+        if: runner.os != 'Linux'
+        run: node --import tsx --test tests/native-core.test.ts tests/tools.test.ts
+      - id: package
+        run: npm run verify:native
+      - uses: actions/upload-artifact@v4
+        with:
+          name: acp-native-${{ runner.os }}-${{ runner.arch }}
+          path: ${{ steps.package.outputs.directory }}/*
+          if-no-files-found: error
+          retention-days: 14
+
+      # A cross-build is NOT a tested package. Validate these exact bytes
+      # with native Node on Apple Silicon before packing a release.
+      - name: Cross-build Apple Silicon library on Intel macOS
+        if: runner.os == 'macOS' && runner.arch == 'X64'
+        run: |
+          rustup target add aarch64-apple-darwin
+          export RUSTFLAGS="--remap-path-prefix=$HOME=/build"
+          cargo rustc --manifest-path kernel/native/Cargo.toml --lib --locked --release \
+            --target aarch64-apple-darwin --target-dir kernel/native/target \
+            -- -C link-arg=-Wl,-install_name,@rpath/libacp_native.dylib
+          mkdir scratch-cross
+          cp kernel/native/target/aarch64-apple-darwin/release/libacp_native.dylib scratch-cross/acp-darwin-arm64.node
+          cp LICENSE LICENSE-acp-kernel NOTICE scratch-cross/
+          cd scratch-cross
+          test "$(lipo -archs acp-darwin-arm64.node)" = arm64
+          codesign --verify acp-darwin-arm64.node
+          shasum -a 256 acp-darwin-arm64.node LICENSE LICENSE-acp-kernel NOTICE > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS' && runner.arch == 'X64'
+        with:
+          name: acp-cross-darwin-arm64
+          path: scratch-cross/*
+          if-no-files-found: error
+          retention-days: 14

@@ -1,7 +1,9 @@
 import { assignRefs, BLOCKED_REF, highestUsedIndex, indexToRef, refForRaw, refToIndex } from "./refs.js";
 import { remintCoveredLiveIds } from "./instance-reid.js";
-import { collectUserVerbatimIds, coveredRangesOf, prune, summaryMessageId } from "./prune.js";
-import { syncBlocks } from "./sync.js";
+import { collectUserVerbatimIds, coveredRangesOf, pruneIndexed, summaryMessageId } from "./prune.js";
+import { nativeCore } from "./native.js";
+import { syncAssignedBlocks, syncBlocks } from "./sync.js";
+import { buildIntegrityPre, type IntegrityPre } from "./turn-integrity.js";
 import { advanceSurvival, activeBlocks, blockById } from "./state.js";
 import { allocateBlockId, allocateRunId, createInitialState } from "./state.js";
 import { countMessageTokens, defaultCountTokens } from "./tokenize.js";
@@ -1326,7 +1328,7 @@ export function createCore(ports: Ports = {}): CompressionCore {
   }
 
   function defaultNodes(): PipelineNode[] {
-    return buildNodes("all");
+    return buildNodes("all", "custom");
   }
 
   /** Build the pipeline node list for a given render strategy. "none" omits
@@ -1343,20 +1345,23 @@ export function createCore(ports: Ports = {}): CompressionCore {
    *  byte-identical. */
   function buildNodes(
     strategy: RenderStrategy,
-    phase: "all" | "incremental" = "all",
+    phase: "all" | "incremental" | "custom" = "all",
   ): PipelineNode[] {
+    // Only our private, one-shot sequence guarantees assign before sync and
+    // no host node mutating message positions between sync and recommend.
+    const pass: PassIndex | undefined = phase === "custom" ? undefined : {};
     const base: PipelineNode[] = [
       reconcileLiveIdsNode,
       createStampTimestampsNode(timestampsOn),
       assignRefsNode,
-      syncBlocksNode,
-      ...(phase === "incremental" ? [] : [pruneNode, preTransformSnapshotNode]),
+      createSyncBlocksNode(pass),
+      ...(phase === "incremental" ? [] : [createPruneNode(pass), preTransformSnapshotNode]),
       ccrStoreNode,
       ...(phase === "incremental" ? [] : [absorbHideNode, absorbPromptNode]),
       filterNode,
       hideCompressCallsNode,
       viewLatchNode,
-      createRecommendNode(warn),
+      createRecommendNode(warn, pass),
       nudgeNode,
       emergencyTruncateNode,
     ];
@@ -1576,7 +1581,12 @@ const assignRefsNode: PipelineNode = {
   },
 };
 
-const syncBlocksNode: PipelineNode = {
+interface PassIndex {
+  messages?: CoreMessage[];
+  pre?: IntegrityPre;
+}
+
+const createSyncBlocksNode = (pass?: PassIndex): PipelineNode => ({
   name: "sync-blocks",
   run(io, ctx) {
     // #9160: the incremental pass feeds only the fresh tail — block presence
@@ -1584,26 +1594,35 @@ const syncBlocksNode: PipelineNode = {
     // view, or every block whose messages live in the seed would deactivate
     // on every turn. The full pass leaves ledgerView unset → io.messages,
     // byte-identical to pre-#9160.
-    const synced = syncBlocks(ctx.ledgerView ?? io.messages, io.state);
+    const messages = ctx.ledgerView ?? io.messages;
+    if (pass && !ctx.ledgerView && !io.effects.applyView && !ctx.config.messageFilters?.enabled &&
+        messages.length >= 256 && nativeCore()) {
+      pass.messages = messages;
+      pass.pre = buildIntegrityPre(messages);
+    }
+    const synced = pass
+      ? syncAssignedBlocks(messages, io.state, pass.pre && "pairs" in pass.pre ? pass.pre : undefined)
+      : syncBlocks(messages, io.state);
     advanceSurvival(synced.state, ctx.config.promotionThreshold);
     return { ...io, state: synced.state };
   },
-};
+});
 
-const pruneNode: PipelineNode = {
+const createPruneNode = (pass?: PassIndex): PipelineNode => ({
   name: "prune",
   run(io, ctx) {
+    const pre = pass?.messages === io.messages ? pass.pre : undefined;
     return {
       ...io,
-      messages: prune(io.messages, io.state, {
+      messages: pruneIndexed(io.messages, io.state, {
         isCompressTool: ctx.config.isCompressTool,
-      }),
+      }, pre && "pairs" in pre ? pre.pairs : undefined),
       // #2663: keep the pre-prune resent array reachable so recommend can
       // judge foldability on the same input class applyCompression sees.
       effects: { ...io.effects, originalMessages: io.messages },
     };
   },
-};
+});
 
 const absorbHideNode: PipelineNode = {
   name: "absorb-hide",
@@ -1674,24 +1693,27 @@ const hideCompressCallsNode: PipelineNode = {
   },
 };
 
-const createRecommendNode = (warn: WarnSink): PipelineNode => ({
+const createRecommendNode = (warn: WarnSink, pass?: PassIndex): PipelineNode => ({
   name: "recommend",
   run(io, ctx) {
     // #9160: the incremental pass judges foldability on the FULL ledger view
     // (ctx.ledgerView) — the tail-only input is never foldable on its own.
     // undefined = judge on the input (the full pass, byte-identical).
     const scan = ctx.ledgerView ?? io.messages;
+    const covered = collectCoverage(io.state);
     const protectedRefs = computeProtectedRefs(
       scan,
       io.state,
       ctx.config,
       ctx.countTokens,
+      covered,
     );
     // #3236: screening must judge on the exact array class applyCompression
     // runs on — the host's applyView when provided, else the pre-prune
     // original (#2663 integritySource), else the view itself.
     const screenArray =
       io.effects.applyView ?? io.effects.originalMessages ?? scan;
+    const integrity = pass?.messages === screenArray && pass.pre ? pass.pre : buildIntegrityPre(screenArray);
     const contextRanges = buildCompressibleRanges(
       scan,
       io.state,
@@ -1699,6 +1721,8 @@ const createRecommendNode = (warn: WarnSink): PipelineNode => ({
       protectedRefs,
       ctx.countTokens,
       screenArray,
+      covered,
+      integrity,
     );
     const nothingToCompress = contextRanges.compressible.length === 0;
     // #3236: re-screen each merged unit through the SAME judgment
@@ -1712,14 +1736,15 @@ const createRecommendNode = (warn: WarnSink): PipelineNode => ({
       contextRanges.compressible,
       ctx.config.compress.minCompressRange,
     );
-    const recommendedRanges = screenRecommendedUnits(
+    const recommendedRanges = mergedUnits.length === 0 ? [] : screenRecommendedUnits(
       mergedUnits,
       screenArray,
       io.state,
       ctx.config,
-      computeProtectedRefs(screenArray, io.state, ctx.config, ctx.countTokens),
+      screenArray === scan ? protectedRefs : computeProtectedRefs(screenArray, io.state, ctx.config, ctx.countTokens, covered),
       warn,
       ctx.countTokens,
+      { covered, integrity },
     );
     // Production 2026-11-09 mega-turn incident: the funnel can zero out BELOW
     // the "nothing compressible" level — segments exist and hold messages, but

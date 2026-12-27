@@ -1,9 +1,21 @@
 import { createRequire } from "node:module";
+import { nativeCore, nativeFailure } from "./native.js";
 
 const require = createRequire(import.meta.url);
 
 export function defaultCountTokens(text: string): number {
   if (!text) return 0;
+  if (text.length >= 128) {
+    if (!/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(text)) return Math.ceil(text.length / 4);
+    const api = nativeCore();
+    if (api) {
+      try {
+        return api.countTokens(text);
+      } catch (error) {
+        nativeFailure(error);
+      }
+    }
+  }
   // CJK chars tokenize ~1:1 (chars/4 badly underestimates them). Count them
   // directly, then estimate the non-CJK remainder with chars/4 so digits,
   // punctuation, and symbols in code/JSON are not dropped to zero.

@@ -75,6 +75,11 @@ export function tokenize(text: string, opts: TokenizeOptions = {}): string[] {
     }
   }
 
+  return appendCjkTokens(lower, tokens);
+}
+
+// Both engines use the host's ICU dictionary and the same OOV policy.
+function appendCjkTokens(lower: string, tokens: string[]): string[] {
   // CJK: one segmenter pass over the whole text instead of one
   // segment() call per CJK run. A segment() call has fixed overhead
   // (~3µs), and run-heavy text (logs: dozens of short runs per line) made
@@ -106,9 +111,30 @@ export function tokenize(text: string, opts: TokenizeOptions = {}): string[] {
   if (cur) runSegs.push(cur);
 
   for (const segs of runSegs) {
-    tokens.push(...cjkRunTokens(segs));
+    for (const word of cjkRunTokens(segs)) tokens.push(word);
   }
 
+  return tokens;
+}
+
+// In machine-generated logs a few Han labels may repeat across thousands
+// of ASCII values. A space on both sides is an unconditional word break.
+// Keep the original ICU pass for all other scripts, punctuation-adjacent
+// fields, very large documents, and mostly unique runs. Memoize only within
+// one document: no extra process-wide cache of historical text.
+export function indexCjkTokens(lower: string): string[] {
+  if (!CJK.test(lower)) return [];
+  if (lower.length < 128 || lower.length > 65536 || /[^\x00-\x7f\u4e00-\u9fff]/.test(lower) ||
+      /[^ \u4e00-\u9fff][\u4e00-\u9fff]|[\u4e00-\u9fff][^ \u4e00-\u9fff]/.test(lower)) {
+    return appendCjkTokens(lower, []);
+  }
+  const runs = lower.match(/[\u4e00-\u9fff]+/g)!;
+  const unique = new Set(runs);
+  if (unique.size > 16 || unique.size * 2 > runs.length) return appendCjkTokens(lower, []);
+  const words = new Map<string, string[]>();
+  for (const run of unique) words.set(run, appendCjkTokens(run, []));
+  const tokens: string[] = [];
+  for (const run of runs) for (const token of words.get(run)!) tokens.push(token);
   return tokens;
 }
 

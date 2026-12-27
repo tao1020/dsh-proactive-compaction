@@ -1,4 +1,4 @@
-import { orderedRefPair } from "./refs.js";
+import { orderedRefPair, refToIndex } from "./refs.js";
 import type {
   BlockSpan,
   CompressionBlock,
@@ -7,6 +7,8 @@ import type {
 } from "./types.js";
 
 function refNum(ref: string): number {
+  const n = refToIndex(ref);
+  if (n !== null) return n;
   const m = ref.match(/\d+/);
   return m ? parseInt(m[0], 10) : 0;
 }
@@ -34,12 +36,17 @@ export function resolveBlockSpan(
     const [startRef, endRef] = orderedRefPair(block.startRef, block.endRef);
     return { startRef, endRef };
   }
-  const refs = block.effectiveMessageIds
-    .map((id) => byRaw[id])
-    .filter((r): r is string => typeof r === "string" && r !== "BLOCKED");
-  if (refs.length === 0) return null;
-  const sorted = [...refs].sort((a, b) => refNum(a) - refNum(b));
-  return { startRef: sorted[0]!, endRef: sorted[sorted.length - 1]! };
+  // Preserve the stable sort's first minimum and last maximum, without sorting.
+  let lo = Infinity, hi = -Infinity;
+  let startRef: string | undefined, endRef: string | undefined;
+  for (const id of block.effectiveMessageIds) {
+    const ref = byRaw[id];
+    if (typeof ref !== "string" || ref === "BLOCKED") continue;
+    const n = refNum(ref);
+    if (n < lo || startRef === undefined) { lo = n; startRef = ref; }
+    if (n >= hi) { hi = n; endRef = ref; }
+  }
+  return startRef === undefined || endRef === undefined ? null : { startRef, endRef };
 }
 
 export function activeBlockSpans(state: CompressionState): BlockSpan[] {

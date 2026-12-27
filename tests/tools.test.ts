@@ -403,6 +403,33 @@ test('M3: compress reports a clear error when neither form carries content', asy
 
 const SUMMARY_SAMPLE = 'Authentication summary with enough technical detail to satisfy the kernel threshold: JWT, Redis refresh tokens, login flow, rate limiting, bcrypt.'
 
+test('long session: compress, rebuild the ledger, search an original and recover all pages', async () => {
+  const session = Session.create('long-history-replay')
+  appendTurn(session, 1)
+  appendUser(session, 'keep the request')
+  for (let i = 0; i < 135; i++) {
+    appendToolCall(session, `inspect ${i}`, `pair-${i}`)
+    appendToolResult(session, i < 6 ? longText(`durablemarker${i}`, i) : `output ${i}`, `pair-${i}`)
+  }
+  const env = makeEnv()
+  const receipt = await toolOf(env, 'compress').execute({
+    content: [{ startSeq: 2, endSeq: 13, summary: SUMMARY_SAMPLE }],
+  } as never, fakeExec(session))
+  assert.match(JSON.stringify(receipt), /Compressed 1 block/)
+  assert.ok(session.surface.nodes.includes(1))
+  assert.ok(!session.surface.nodes.includes(3))
+  const restored = makeEnv()
+  const block = restored.store.stateFor(session).blocks[0]!
+  assert.ok(block.active)
+  assert.equal(block.effectiveMessageIds.length, 12)
+  const search = await toolOf(restored, 'search_context').execute({ query: 'durablemarker4' }, fakeExec(session))
+  assert.match((search as { text: string }).text, /message .*in block .*durablemarker4/)
+  const text = await decompressAll(restored, session, block.blockId)
+  for (let i = 0; i < 6; i++) assert.ok(text.includes(`durablemarker${i}`))
+  await toolOf(restored, 'acp_status').execute({}, fakeExec(session))
+  assert.ok(restored.store.stateFor(session).blocks[0]!.active)
+})
+
 test('M3: compress schema gate rejects a topic-only entry, naming the missing seq fields', async () => {
   // The other half of the live failure mode: a `{ topic }`-only entry omits
   // startSeq/endSeq too. The gate must name every missing field, not fall

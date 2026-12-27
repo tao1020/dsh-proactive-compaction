@@ -28,17 +28,7 @@ export const fuzzyAlgorithm: SearchAlgorithm = {
   description:
     "Character bigram overlap. Typo-tolerant, script-agnostic, high recall.",
   score(docs: SearchDoc[], query: string): ScoredBlock[] {
-    // Gate (see header): Latin short tokens are noise, 2-char CJK words
-    // are real terms — admit the latter so 缓存/登录 reach the scorer.
-    const qTokens = query
-      .toLowerCase()
-      .split(/[\s,]+/)
-      .filter((t) => t.length >= 4 || (t.length >= 2 && CJK.test(t)));
-    if (qTokens.length === 0)
-      return docs.map((d) => ({ ref: d.ref, score: 0 }));
-
-    const qGrams = new Set<string>();
-    for (const t of qTokens) for (const g of charBigrams(t)) qGrams.add(g);
+    const qGrams = queryGrams(query);
     if (qGrams.size === 0) return docs.map((d) => ({ ref: d.ref, score: 0 }));
 
     return docs.map((d) => {
@@ -49,3 +39,13 @@ export const fuzzyAlgorithm: SearchAlgorithm = {
     });
   },
 };
+
+export function queryGrams(query: string): Set<string> {
+  const grams = new Set<string>();
+  for (const t of query.toLowerCase().split(/[\s,]+/)) {
+    if (t.length >= 4 || (t.length >= 2 && CJK.test(t))) {
+      for (const g of charBigrams(t)) grams.add(g);
+    }
+  }
+  return grams;
+}

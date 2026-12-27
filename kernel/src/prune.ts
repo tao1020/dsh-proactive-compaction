@@ -1,4 +1,6 @@
 import { activeBlocks, coveredMessageIds } from "./state.js";
+import { planHistory } from "./native-history.js";
+import type { HistoryPlan } from "./native.js";
 import type {
   CompressionBlock,
   CompressionState,
@@ -213,10 +215,21 @@ export function prune(
   state: CompressionState,
   options: PruneOptions = {},
 ): CoreMessage[] {
-  const covered = coveredMessageIds(state);
-  if (covered.size === 0) return [...messages];
+  return pruneIndexed(messages, state, options);
+}
+
+/** Internal: only the full-turn pipeline can supply prevalidated pairs. */
+export function pruneIndexed(
+  messages: CoreMessage[],
+  state: CompressionState,
+  options: PruneOptions,
+  pairs?: Uint32Array,
+): CoreMessage[] {
+  const active = activeBlocks(state);
+  if (!active.some((b) => b.effectiveMessageIds.length)) return [...messages];
+  const plan = planHistory(messages, active, pairs);
   const coveredBases = new Set<string>();
-  for (const id of covered) coveredBases.add(baseIdOf(id));
+  if (!plan) for (const id of coveredMessageIds(state)) coveredBases.add(baseIdOf(id));
 
   const inject = options.injectSummaries ?? true;
   const isCompressTool =
@@ -242,7 +255,7 @@ export function prune(
 
   const baseIndexById = new Map<string, number>();
   const summaryIndexById = new Map<string, number>();
-  messages.forEach((message, index) => {
+  if (!plan) messages.forEach((message, index) => {
     const base = baseIdOf(message.id);
     const existing = baseIndexById.get(base);
     if (existing === undefined || index < existing)
@@ -275,7 +288,7 @@ export function prune(
   }
   const anchors = inject
     ? collectSummaryAnchors(
-        state,
+        active,
         baseIndexById,
         summaryIndexById,
         options.headSummaryAnchors
@@ -284,6 +297,7 @@ export function prune(
             ? lastUserIndex
             : messages.length,
         visibleCompressCallIds,
+        plan,
       )
     : [];
   // Summary ids of every block this session has ever created — active or
@@ -310,6 +324,7 @@ export function prune(
           anchors,
           knownSummaryIds,
           options.headSummaryAnchors === true,
+          plan,
         ),
         isCompressTool,
       ),
@@ -338,7 +353,7 @@ interface SummaryAnchor {
 }
 
 function collectSummaryAnchors(
-  state: CompressionState,
+  active: CompressionBlock[],
   baseIndexById: Map<string, number>,
   summaryIndexById: Map<string, number>,
   fallbackIndex: number,
@@ -346,9 +361,10 @@ function collectSummaryAnchors(
   // blocks created by one of these skip their anchor render (see the
   // collection site above for the rationale and the safety conditions).
   visibleCompressCallIds: Set<string>,
+  plan?: HistoryPlan,
 ): SummaryAnchor[] {
   const anchors: SummaryAnchor[] = [];
-  for (const block of activeBlocks(state)) {
+  for (const [i, block] of active.entries()) {
     // #5765 retire: the user marked this block out of the resident view — its
     // summary is intentionally NOT re-rendered here. Its folded messages stay
     // covered (coveredMessageIds counts every active block), and any stale
@@ -390,8 +406,9 @@ function collectSummaryAnchors(
       block.directMessageIds && block.directMessageIds.length > 0
         ? block.directMessageIds
         : block.effectiveMessageIds;
-    let earliest: number | null = null;
-    for (const id of anchorIds) {
+    const position = plan?.anchors[i];
+    let earliest = position === undefined || position === 0xffffffff ? null : position;
+    if (!plan) for (const id of anchorIds) {
       const index = baseIndexById.get(baseIdOf(id));
       if (index !== undefined && (earliest === null || index < earliest)) {
         earliest = index;
@@ -538,6 +555,7 @@ function rebuildMessages(
   anchors: SummaryAnchor[],
   knownSummaryIds: Set<string>,
   headAnchors: boolean,
+  plan?: HistoryPlan,
 ): CoreMessage[] {
   // #3642: canonical granularity splits one wire message into one core per
   // content part, so the opening user message can be a RUN of user cores
@@ -561,11 +579,11 @@ function rebuildMessages(
       }
     }
   }
-  const ix = anchors.length > 0 ? buildAnchorPairingIndex(messages) : null;
+  const ix = !plan && anchors.length > 0 ? buildAnchorPairingIndex(messages) : null;
   const safeAnchors = anchors
     .map((anchor) => ({
       ...anchor,
-      insertAt: ix
+      insertAt: plan ? plan.safe[anchor.insertAt]! : ix
         ? pairSafeAnchorIndex(messages, anchor.insertAt, ix)
         : anchor.insertAt,
     }))
@@ -612,7 +630,7 @@ function rebuildMessages(
       index = firstUserPinEnd - 1;
       continue;
     }
-    if (isCovered(messages[index]!.id, coveredBases)) continue;
+    if (plan ? plan.covered[index] : isCovered(messages[index]!.id, coveredBases)) continue;
     // #4316 layer 3: positional coverage — a stamped message inside any
     // active block's exact ledger interval is covered even when its id was
     // re-minted (the id check above just missed it by construction). Runs

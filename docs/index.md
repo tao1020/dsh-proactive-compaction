@@ -2,9 +2,9 @@
 
 > **Fork** — [tao1020/dsh-proactive-compaction](https://github.com/tao1020/dsh-proactive-compaction) publishes installable builds on [GitHub Releases](https://github.com/tao1020/dsh-proactive-compaction/releases). The npm package is maintained by [JiewiW/dsh-proactive-compaction](https://github.com/JiewiW/dsh-proactive-compaction).
 
-> **⚠️ Beta notice** — this project (v0.12.0) and the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) are both in **public beta**: do not use in engineering / production environments.
+> **⚠️ Beta notice** — this project (v0.13.0) and the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) are both in **public beta**: do not use in engineering / production environments.
 
-**Model-driven context management (Active Context Pruning / ACP) for the DeepSeek Harness.** The model decides *when* and *what* to compress — not a hard limit. Its design derives from [billion-context-pi](https://github.com/ranxianglei/billion-context-pi) (by [ranxianglei](https://github.com/ranxianglei), MIT), and it depends on the compression core [acp-kernel](https://github.com/ranxianglei/acp-kernel), used verbatim as a pinned dependency.
+**Model-driven context management (Active Context Pruning / ACP) for the DeepSeek Harness.** The model decides *when* and *what* to compress — not a hard limit. Its design derives from [billion-context-pi](https://github.com/ranxianglei/billion-context-pi) (by [ranxianglei](https://github.com/ranxianglei), MIT). The core is based on [acp-kernel](https://github.com/ranxianglei/acp-kernel) and maintained here. [Optional Rust acceleration](native-core-design.md) is available for search and long sessions.
 
 ## 📚 Documentation
 

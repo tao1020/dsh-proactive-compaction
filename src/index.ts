@@ -36,7 +36,7 @@ import {
   type CompactionTrigger,
   type ManualCompactAgentContext,
 } from '@deepseek-ai/dsh-compaction'
-import { createCore, setDocCacheCap, type CompressionCore } from 'acp-kernel'
+import { createCore, nativeStatus as kernelStatus, nativeIndexBytes as kernelBytes, setDocCacheCap, type CompressionCore } from 'acp-kernel'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Session } from '@deepseek-ai/dsh-session'
 import { CONTEXT_WINDOW_EXCEEDED_CODE, createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -84,6 +84,9 @@ import {
 import { PRESETS, PRESET_NAMES, isPresetName, resolvePreset, type NudgePreset, type PresetName } from './presets.ts'
 
 export { AcpStateStore } from './state.ts'
+// Emit concrete diagnostic signatures, not re-exports of a build-only package.
+export function nativeStatus() { return kernelStatus() }
+export function nativeIndexBytes(): number { return kernelBytes() }
 export { DEFAULT_AMBIENT_MAX_CHARS, kernelConfigFor, type AmbientConfig, type KernelConfigInput } from './config.ts'
 export { ambientIdentityOf, composeAmbientFrame, renderAmbientBody, type AmbientJobRegistry, type AmbientJobView } from './ambient.ts'
 export { AMBIENT_FRAME_PREFIX, ambientTurnOfText, isAmbientRow } from './messages.ts'

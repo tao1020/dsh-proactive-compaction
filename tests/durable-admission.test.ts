@@ -56,18 +56,13 @@ import { Context } from '@deepseek-ai/cordis'
 // Deliberately dynamic: a static import would fail at link time on Node < 22.15
 // (the codec's own static node:zlib zstd import) and kill every test in this
 // file, including the one below that never touches the persistence stack.
-let JsonlSessionPersistence: typeof import('@deepseek-ai/dsh-session-persistence-jsonl').default | undefined
-try {
-  JsonlSessionPersistence = (await import('@deepseek-ai/dsh-session-persistence-jsonl')).default
-} catch {
-  // Older Node without node:zlib zstd — round-trip tests skip with a reason.
-}
-const persistenceSkipReason =
-  JsonlSessionPersistence === undefined
-    ? 'released JSONL codec needs node:zlib zstd (Node >= 22.15); running on an older Node'
-    : false
+const hasZstd = 'createZstdCompress' in await import('node:zlib')
+const JsonlSessionPersistence = hasZstd
+  ? (await import('@deepseek-ai/dsh-session-persistence-jsonl')).JsonlSessionPersistence
+  : undefined
+const persistenceSkipReason = hasZstd ? false : 'released JSONL codec needs node:zlib zstd (Node >= 22.15)'
 import { Session } from './session.ts'
-import type { type SessionEvent } from '@deepseek-ai/dsh-session'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { createAssistantMessage, createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { compactCheckpointSource } from '@deepseek-ai/dsh-compaction'
 import { hideCompressToolPair, runCompactionTransaction } from '../src/region.ts'
@@ -324,7 +319,7 @@ test('engine-written durable rows round-trip through the released JSONL codec', 
     form: 'all',
   })
   assert.deepEqual((tombstone.surfaceOp ?? null), { op: 'replace', startSeq: 5, endSeq: 11 })
-  assert.deepEqual(userSource(rowAt(rows, 14, 'user/message')), { kind: 'plugin:acp-nudge' })
+  assert.deepEqual(userSource(rowAt(rows, 14, 'user/message')), { kind: 'plugin:acp-nudge', form: 'all' })
 
   // The point of the file: the released writer accepts every row and reads it
   // back byte-identically.
