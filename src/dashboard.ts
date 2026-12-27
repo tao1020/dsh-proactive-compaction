@@ -22,18 +22,23 @@ import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import { defaultCountTokens, type CompressionBlock } from 'acp-kernel'
 import { acpLedgerEvidence } from './block-ledger.ts'
 import { kernelConfigFor } from './config.ts'
+import { readTokenUsage } from './cost.ts'
+import { hostPriceEvent } from './host-tokens.ts'
 import {
-  allLogMessages, buildToolCallIndex, checkpointCompactionIdOf, isCheckpointNode, isEngineWrittenSummary,
-  surfaceCoreMessages, surfaceEventsOf,
+  allLogMessages, buildToolCallIndex, checkpointCompactionIdOf, extractEventText, isCheckpointNode, isEngineWrittenSummary,
+  surfaceCoreMessages, surfaceEventsOf, toolCallIdOfResultEvent,
 } from './messages.ts'
-import { resolveTokenCount } from './nudge.ts'
+import { computeSurfaceBreakdown, resolveTokenCount } from './nudge.ts'
 import { resolveEffectiveWindow, type ToolEnvironment } from './tools.ts'
+import { projectedContextWindow, routeFor } from './window.ts'
 
 export const DASHBOARD_RPC_PATH = '/dsh-proactive-compaction'
 const MAX_TIMELINE_POINTS = 120
 const MAX_SESSIONS = 30
 
 interface DashboardLimits {
+  provider?: string
+  model?: string
   modelWindow: number | null
   nativeThreshold: number | null
   nativeStatus: 'current' | 'estimated' | 'disabled' | 'unknown'
@@ -45,6 +50,8 @@ export interface DashboardTimelinePoint extends DashboardLimits {
   /** Request input tokens (uncached + cacheRead + cacheWrite). */
   tokens: number
   input: number
+  /** A cache-only measurement is useful for the chart, but cannot be priced. */
+  inputMissing?: true
   cacheRead: number
   cacheWrite: number
   output: number
@@ -56,12 +63,16 @@ type CompactionSource = 'acp' | 'acp-tool' | 'acp-command' | 'acp-overflow' | 'd
 
 interface DashboardCompaction {
   seq: number
+  /** Shared by all summaries in a proven operation. Omitted for ambiguous histories. */
+  operationSeq?: number
   time: number
   source: CompactionSource
   /** Count of metered requests before this summary, not a tool call count. */
   afterRequest: number
   beforeTokens: number | null
   afterTokens: number | null
+  /** Estimate for this summary only. Never derive it from adjacent requests. */
+  savedTokens: number | null
 }
 
 export interface DashboardCompactionMark {
@@ -74,6 +85,27 @@ export interface DashboardCompactionMark {
   count: number
 }
 
+interface DashboardContextSavings {
+  /** Signed change in context size due to summary replacements, not billed usage. */
+  netTokens: number
+  /** Summaries without a usable original price or a reliable replacement. */
+  missing: number
+  /** Legacy entries priced from summary text alone. */
+  estimated: number
+}
+
+interface DashboardUsage {
+  /** Calls with both input and output counters. */
+  requests: number
+  missingRequests: number
+  /** Uncached input only. A cache bucket stays null until reported. */
+  input: number
+  cacheRead: number | null
+  cacheWrite: number | null
+  output: number
+  total: number
+}
+
 export interface DashboardTimeline {
   points: DashboardTimelinePoint[]
   compactions: DashboardCompactionMark[]
@@ -82,9 +114,11 @@ export interface DashboardTimeline {
   /** Number of usage points before slicing (the chart shows the latest slice). */
   totalPoints: number
   peakTokens: number
-  /** Cumulative net tokens saved across all compaction/summary events. */
+  contextSavings: DashboardContextSavings
+  /** Non-negative legacy display value. Use contextSavings to distinguish growth from missing data. */
   totalSavedTokens: number
   foldCount: number
+  usageTotals: { main: DashboardUsage; summary: DashboardUsage }
 }
 
 export interface DashboardSessionSummary {
@@ -122,6 +156,7 @@ export interface DashboardBreakdown {
   text: number
   code: number
   summaries: number
+  /** Estimated visible text only. DSH's projected request size is in pressure.tokens. */
   total: number
   growth: number
 }
@@ -130,7 +165,7 @@ export interface DashboardSession {
   id: string
   title: string
   cwd: string | null
-  /** False when the session has no live Agent handle (history/blocks only). */
+  /** False when the session has no live Agent handle or pressure is unavailable. */
   available: boolean
   reason: string | null
   pressure: {
@@ -140,6 +175,11 @@ export interface DashboardSession {
     thresholds: { minPct: number; maxPct: number; emergencyPct: number }
     nudgeActive: boolean | null
   } | null
+  /** Only an explicit budget can be shown without resolving a live model's output reservation. */
+  manualGuides?: {
+    window: { limit: number; source: 'explicit' }
+    thresholds: NonNullable<DashboardSession['pressure']>['thresholds']
+  }
   breakdown: DashboardBreakdown | null
   blocks: DashboardBlock[]
   stats: {
@@ -149,8 +189,10 @@ export interface DashboardSession {
     avgHitPct: number | null
     peakTokens: number
     totalPoints: number
+    contextSavings: DashboardContextSavings
     totalSavedTokens: number
     foldCount: number
+    usageTotals: DashboardTimeline['usageTotals']
   }
   timeline: DashboardTimelinePoint[]
   compactions: DashboardCompactionMark[]
@@ -191,11 +233,23 @@ function summaryTextOf(summary: unknown): string {
   return text
 }
 
-interface UsageShape {
-  inputTokens?: number
-  outputTokens?: number
-  cacheReadTokens?: number
-  cacheWriteTokens?: number
+function emptyUsage(): DashboardUsage {
+  return { requests: 0, missingRequests: 0, input: 0, cacheRead: null, cacheWrite: null, output: 0, total: 0 }
+}
+
+function addUsage(group: DashboardUsage, report: unknown) {
+  const usage = readTokenUsage(report)
+  if (usage.total === null) {
+    group.missingRequests++
+  } else {
+    group.requests++
+    group.input += usage.input
+    group.output += usage.output
+    group.total += usage.total
+    if (usage.cacheRead !== null) group.cacheRead = (group.cacheRead ?? 0) + usage.cacheRead
+    if (usage.cacheWrite !== null) group.cacheWrite = (group.cacheWrite ?? 0) + usage.cacheWrite
+  }
+  return usage
 }
 
 interface NativePolicy {
@@ -205,6 +259,7 @@ interface NativePolicy {
   retainTokens?: number
   retainRatio?: number
   summarizationProvider?: string
+  maxTokens?: number
   minSummaryTokens?: number
 }
 
@@ -216,8 +271,8 @@ interface NativeConfig extends NativePolicy {
 type RequestRoute = { provider?: string; model?: string; contextWindow?: number }
 
 function readNativePolicy(policy: NativePolicy): NativePolicy {
-  const { thresholdRatio, headroomTokens, retainTail, retainTokens, retainRatio, summarizationProvider, minSummaryTokens } = policy
-  return { thresholdRatio, headroomTokens, retainTail, retainTokens, retainRatio, summarizationProvider, minSummaryTokens }
+  const { thresholdRatio, headroomTokens, retainTail, retainTokens, retainRatio, summarizationProvider, maxTokens, minSummaryTokens } = policy
+  return { thresholdRatio, headroomTokens, retainTail, retainTokens, retainRatio, summarizationProvider, maxTokens, minSummaryTokens }
 }
 
 // DSH basic exposes its resolved config on the *agent's* compaction service, not
@@ -246,6 +301,8 @@ function limitsFor(route: RequestRoute, config: NativeConfig | undefined): Dashb
   const window = route.contextWindow
   const modelWindow = typeof window === 'number' && Number.isSafeInteger(window) && window > 0 ? window : null
   const unavailable: DashboardLimits = { modelWindow, nativeThreshold: null, nativeStatus: 'unknown' }
+  if (typeof route.provider === 'string' && route.provider) unavailable.provider = route.provider
+  if (typeof route.model === 'string' && route.model) unavailable.model = route.model
   if (config?.auto === false) return { ...unavailable, nativeStatus: 'disabled' }
   if (modelWindow === null) return unavailable
   const policies = config?.modelPolicies ?? []
@@ -266,9 +323,30 @@ function limitsFor(route: RequestRoute, config: NativeConfig | undefined): Dashb
   if ((override?.summarizationProvider ?? config?.summarizationProvider) === '' && minSummary !== undefined) {
     // DSH basic's fittedOutputCap keeps a quarter of the remaining room (at most 32K) for error.
     const room = modelWindow - nativeThreshold
-    if (minSummary > Math.floor(room - Math.min(32_768, room / 4))) return unavailable
+    const maxTokens = override?.maxTokens ?? config?.maxTokens ?? Infinity
+    if (minSummary > Math.min(maxTokens, Math.floor(room - Math.min(32_768, room / 4)))) return unavailable
   }
-  return { modelWindow, nativeThreshold, nativeStatus: config ? 'current' : 'estimated' }
+  return { ...unavailable, nativeThreshold, nativeStatus: config ? 'current' : 'estimated' }
+}
+
+// An explicit ACP budget bypasses windowFor's projection lookup. Read that
+// projection independently for the current card, never for historical points.
+// Never transfer a cached probe from another route, or use the ACP fallback.
+function currentLimits(
+  recorded: DashboardLimits, config: NativeConfig | undefined, agent: Agent | undefined, win?: DashboardWindow,
+): DashboardLimits {
+  if (!agent || recorded.modelWindow !== null) return recorded
+  try {
+    const route = recorded.provider || recorded.model ? recorded : routeFor(agent)
+    const matches = win?.provider === route.provider && win?.model === route.model
+    if (win?.provider && win.model && !matches) return recorded
+    const contextWindow = matches && (win?.source === 'auto' || win?.source === 'projection')
+      ? win.rawLimit
+      : projectedContextWindow(agent) ?? undefined
+    return limitsFor({ ...route, contextWindow }, config)
+  } catch {
+    return recorded
+  }
 }
 
 // Both backends write compact-checkpoint messages. Only the native summarizer
@@ -280,12 +358,14 @@ function compactionSource(
   events: readonly SessionEvent[], index: number, summary: string,
 ): CompactionSource {
   const data = events[index]!.data as {
-    rawOutput?: unknown; tier?: unknown; kernelBlockId?: unknown; compactionId?: string; sourceCommandId?: string
+    rawOutput?: unknown; tier?: unknown; kernelBlockId?: unknown; topic?: unknown; compactionId?: string; sourceCommandId?: string
   } | undefined
   if (!data) return 'unknown'
   const ledger = acpLedgerEvidence(data)
   if (ledger) {
-    if (ledger.topic === 'context-overflow recovery' && isEngineWrittenSummary(summary)) return 'acp-overflow'
+    // Older logs store the topic on the event. Overflow recovery also creates
+    // a kernel block, so check its marker before attributing one to the model.
+    if ((ledger.topic ?? data.topic) === 'context-overflow recovery' && isEngineWrittenSummary(summary)) return 'acp-overflow'
     // The model tool records the kernel block it created. /acp-prune compress
     // writes directly, without a kernel id; require a matching command as well.
     if (ledger.kernelBlockId) return 'acp-tool'
@@ -305,6 +385,34 @@ function compactionSource(
   return data.sourceCommandId || source?.sourceCommandId ? 'dsh-command' : 'dsh'
 }
 
+// DSH prices the *next* replacement against the summary's shadow claim.
+// The host logs no separate replacement price. Reprice that message once in
+// the same fixed heuristic, including native quotes and framing. The model's
+// output usage measures generation and is unrelated to checkpoint occupancy.
+function replacementPrice(
+  data: { compactionId?: string; shadowedRange?: { start: number; end: number } },
+  next: SessionEvent | undefined,
+  summary: string,
+): { tokens: number; estimated: boolean } | null {
+  const op = next?.surfaceOp
+  if (next?.type === 'user/message' && next.data && isCheckpointNode(next)) {
+    if (!data.compactionId || checkpointCompactionIdOf(next) !== data.compactionId
+      || !op || op === 'append' || op.op !== 'replace'
+      || (data.shadowedRange && (op.startSeq !== data.shadowedRange.start || op.endSeq !== data.shadowedRange.end))
+      || !Array.isArray(next.data.content) || !next.data.content.length) return null
+    try {
+      const tokens = hostPriceEvent(next)
+      return Number.isSafeInteger(tokens) && tokens > 0 ? { tokens, estimated: false } : null
+    } catch {
+      return null
+    }
+  }
+  // A partial or mismatched modern pair is not a legacy summary. In
+  // particular a crash after the log-only claim may have saved nothing.
+  if (data.shadowedRange || (op && op !== 'append') || !summary) return null
+  return { tokens: defaultCountTokens(summary), estimated: true }
+}
+
 /**
  * Rebuild the per-request context trajectory from durable session events.
  * `assistant/message` carries the provider-reported TokenUsage; input counts
@@ -312,26 +420,40 @@ function compactionSource(
  */
 export function buildSessionTimeline(events: readonly SessionEvent[], config?: NativeConfig): DashboardTimeline {
   const allPoints: DashboardTimelinePoint[] = []
+  const usageTotals = { main: emptyUsage(), summary: emptyUsage() }
   const history: DashboardCompaction[] = []
   const marks = new Map<string, DashboardCompactionMark>()
+  // One compress call writes one summary per accepted range. A durable
+  // tool/call and its matching result bracket the batch, including when
+  // several independent operations share the same metered-request gap.
+  const pending = new Map<string, { seq: number; rows: DashboardCompaction[] } | null>()
   let limits = limitsFor({}, config)
-  let totalSavedTokens = 0
+  const contextSavings: DashboardContextSavings = { netTokens: 0, missing: 0, estimated: 0 }
 
   for (const [index, event] of events.entries()) {
-    if (event.type === 'request/context') {
+    if (event.type === 'tool/call' && event.data?.name === 'compress') {
+      const id = event.data.callId
+      if (typeof id === 'string' && id) pending.set(id, pending.has(id) ? null : { seq: event.seq, rows: [] })
+    } else if (event.type === 'tool/result' && pending.size && event.data) {
+      const id = toolCallIdOfResultEvent(event)
+      if (!id) continue
+      const call = pending.get(id)
+      if (call) for (const row of call.rows) row.operationSeq = call.seq
+      pending.delete(id)
+    } else if (event.type === 'step/end' || event.type === 'turn/end' || event.type === 'step/start' || event.type === 'turn/start') {
+      pending.clear()
+    } else if (event.type === 'request/context') {
       // A switch to a model with no disclosed window ends the previous segment too.
       limits = limitsFor(event.data ?? {}, config)
     } else if (event.type === 'assistant/message') {
-      const usage = (event.data as { usage?: UsageShape } | undefined)?.usage
-      if (usage === undefined || usage === null || typeof usage !== 'object') continue
-      const input = positiveInt(usage.inputTokens)
-      const cacheRead = positiveInt(usage.cacheReadTokens)
-      const cacheWrite = positiveInt(usage.cacheWriteTokens)
-      const output = positiveInt(usage.outputTokens)
+      const usage = addUsage(usageTotals.main, event.data?.usage)
+      const input = usage.input ?? 0
+      const cacheRead = usage.cacheRead ?? 0
+      const cacheWrite = usage.cacheWrite ?? 0
+      const output = usage.output ?? 0
       const tokens = input + cacheRead + cacheWrite
       if (tokens <= 0) continue
-      const hasCacheData =
-        typeof usage.cacheReadTokens === 'number' || typeof usage.cacheWriteTokens === 'number'
+      const hasCacheData = usage.cacheRead !== null || usage.cacheWrite !== null
       const hitPct = hasCacheData && tokens > 0 ? (cacheRead / tokens) * 100 : null
       allPoints.push({
         ...limits,
@@ -339,24 +461,47 @@ export function buildSessionTimeline(events: readonly SessionEvent[], config?: N
         time: typeof event.time === 'number' ? event.time : 0,
         tokens,
         input,
+        ...(usage.input === null ? { inputMissing: true } : {}),
         cacheRead,
         cacheWrite,
         output,
         hitPct,
       })
     } else if (event.type === 'compaction/summary') {
+      // ACP writes one or more summaries using the original assistant call.
+      // The host marks a separate summarization request with llmStreamCall.
+      if (event.data?.llmStreamCall === true) addUsage(usageTotals.summary, event.data.usage)
       const data = event.data as {
         shadowedTokenCount?: number
         summary?: unknown
       } | undefined
       const shadowed = positiveInt(data?.shadowedTokenCount)
       const summary = summaryTextOf(data?.summary)
-      const summaryTokens = positiveInt(defaultCountTokens(summary))
-      totalSavedTokens += shadowed - summaryTokens
+      const price = shadowed > 0 && Number.isSafeInteger(event.data?.shadowedTokenCount)
+        ? replacementPrice(event.data, events[index + 1], summary)
+        : null
+      const savedTokens = price === null ? null : shadowed - price.tokens
+      if (savedTokens === null) contextSavings.missing++
+      else {
+        contextSavings.netTokens += savedTokens
+        if (price?.estimated) contextSavings.estimated++
+      }
       const afterRequest = allPoints.length
       const source = compactionSource(events, index, summary)
       const time = typeof event.time === 'number' ? event.time : 0
-      history.push({ seq: event.seq, time, source, afterRequest, beforeTokens: allPoints.at(-1)?.tokens ?? null, afterTokens: null })
+      const row: DashboardCompaction = {
+        seq: event.seq, time, source, afterRequest,
+        beforeTokens: allPoints.at(-1)?.tokens ?? null, afterTokens: null,
+        savedTokens,
+      }
+      if (source === 'acp-tool' && pending.size === 1) {
+        // There is no per-summary call ID. Overlapping compress calls
+        // cannot be attributed reliably, even if adjacent to a checkpoint.
+        pending.values().next().value?.rows.push(row)
+      } else if (source === 'acp-command' || source === 'acp-overflow' || source === 'dsh' || source === 'dsh-command') {
+        row.operationSeq = event.seq
+      }
+      history.push(row)
       const family = source.startsWith('acp') ? 'acp' : source.startsWith('dsh') ? 'dsh' : 'unknown'
       const key = `${afterRequest}:${family}`
       const mark = marks.get(key)
@@ -387,8 +532,10 @@ export function buildSessionTimeline(events: readonly SessionEvent[], config?: N
     limits,
     totalPoints,
     peakTokens,
-    totalSavedTokens: Math.max(0, totalSavedTokens),
+    contextSavings,
+    totalSavedTokens: Math.max(0, contextSavings.netTokens),
     foldCount: history.length,
+    usageTotals,
   }
 }
 
@@ -405,7 +552,7 @@ function latestTitle(events: readonly SessionEvent[]): string | undefined {
   return undefined
 }
 
-function titleOf(session: Session, events: readonly SessionEvent[]): string {
+function titleOf(session: Pick<Session, 'id' | 'header'>, events: readonly SessionEvent[]): string {
   const recorded = latestTitle(events)
   if (recorded !== undefined) return recorded
   const cwd = session.header?.cwd
@@ -475,6 +622,26 @@ function hostService<T>(ctx: Context, name: string): T | undefined {
   }
 }
 
+// An owner can select a tab after its Agent and Session have been evicted.
+// Use the host's read-only data API exclusively. Opening in write mode would
+// repair interrupted turns and publish a new live Session on some hosts.
+async function storedHistory(ctx: Context, id: string) {
+  if (!/^[\w-][\w.-]{0,159}$/.test(id)) return undefined
+  const service = hostService<{
+    open(id: string, options: { mode: 'read' }): Promise<{
+      header: Session['header']
+      readEvents(): Promise<readonly SessionEvent[]>
+    }>
+  }>(ctx, 'sessionData')
+  try {
+    const data = await service?.open(id, { mode: 'read' })
+    if (!data || String(data.header.id) !== id) return undefined
+    return { id: data.header.id, header: data.header, events: await data.readEvents() }
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * Compute the Dashboard payload. Read-only: never calls the model and never
  * appends events. The snapshot intentionally includes all live Sessions (not
@@ -507,23 +674,25 @@ export async function collectDashboardSnapshot(
   const withSummary = live.map(summaryOf).sort((a, b) => b.summary.updatedAt - a.summary.updatedAt)
   const sessions = withSummary.slice(0, MAX_SESSIONS).map((entry) => entry.summary)
   const target = requestedSessionId ?? withSummary[0]?.summary.id
-  let selected = live.find((session) => String(session.id) === target)
-  if (!selected && requestedSessionId !== undefined) {
+  let liveSession = live.find((session) => String(session.id) === target)
+  if (!liveSession && requestedSessionId !== undefined) {
     try {
-      selected = sessionsService?.get?.(requestedSessionId)
+      liveSession = sessionsService?.get?.(requestedSessionId)
     } catch {
       // The tab can outlive a closed session. Never substitute another chat's history.
-      selected = undefined
+      liveSession = undefined
     }
   }
+  const stored = !liveSession && requestedSessionId !== undefined ? await storedHistory(ctx, requestedSessionId) : undefined
+  const selected = liveSession ?? stored
   if (!selected || String(selected.id) !== target) {
     return { generatedAt: Date.now(), sessions, selectedId: null, session: null }
   }
 
   const selectedSummary = withSummary.find((entry) => entry.summary.id === String(selected.id))
-  const events = selectedSummary?.events ?? selected.snapshotEvents()
+  const events = selectedSummary?.events ?? stored?.events ?? liveSession?.snapshotEvents() ?? []
   const title = titleOf(selected, events)
-  const agent = agents.find((candidate) => {
+  const agent = liveSession && agents.find((candidate) => {
     try {
       return String(candidate.id) === String(selected.id) || String(candidate.session?.id) === String(selected.id)
     } catch {
@@ -535,34 +704,36 @@ export async function collectDashboardSnapshot(
   const timeline = buildSessionTimeline(events, nativeConfig)
   const latestHitPct = timeline.points.at(-1)?.hitPct ?? null
   const avgHitPct = averageHitPct(timeline.points)
-  let state = env.store.stateFor(selected)
+  const state = liveSession && env.store.stateFor(liveSession)
   let pressure: DashboardSession['pressure'] = null
   let breakdown: DashboardBreakdown | null = null
-  let blocks = viewBlocks(state.blocks)
+  let blocks = state ? viewBlocks(state.blocks) : []
 
-  if (agent !== undefined) {
+  if (agent && liveSession && state) {
     try {
-      const surface = surfaceEventsOf(selected)
+      const surface = surfaceEventsOf(liveSession)
       const toolNames = buildToolCallIndex(surface)
-      const coreMessages = allLogMessages(selected)
+      const coreMessages = allLogMessages(liveSession)
       const surfaceMessages = surfaceCoreMessages(surface, toolNames)
       const tokenCount = resolveTokenCount(agent, surfaceMessages)
       const window = await resolveEffectiveWindow(env, agent)
       const config = kernelConfigFor({ ...env, modelContextLimit: window.limit })
       const turn = env.kernel.processTurn({ messages: coreMessages, state, config, tokenCount })
-      state = turn.state
-      blocks = viewBlocks(state.blocks)
-      const raw = turn.nudge?.contextBreakdown
-      if (raw !== undefined) {
-        breakdown = {
-          system: positiveInt(raw.system),
-          tool: positiveInt(raw.tool),
-          text: positiveInt(raw.text),
-          code: positiveInt(raw.code),
-          summaries: positiveInt(raw.summaries),
-          total: positiveInt(raw.total),
-          growth: Math.round(Number.isFinite(raw.growth) ? raw.growth : 0),
-        }
+      blocks = viewBlocks(turn.state.blocks)
+      // The kernel needs the full log for block references. Count only visible
+      // messages here. DSH can replace an ACP checkpoint while its ledger entry
+      // stays active, so read both kinds of summary directly from the surface.
+      const checkpoints = surface.filter(isCheckpointNode)
+      const checkpointIds = new Set(checkpoints.map(event => String(event.seq)))
+      const summaries = checkpoints.reduce((sum, event) => sum + defaultCountTokens(extractEventText(event)), 0)
+      const growth = turn.nudge?.contextBreakdown?.growth ?? 0
+      const raw = computeSurfaceBreakdown(
+        { ...turn.state, blocks: [] }, surfaceMessages.filter(message => !checkpointIds.has(message.id)),
+        tokenCount, Math.round(Number.isFinite(growth) ? growth : 0),
+      )
+      breakdown = {
+        ...raw, summaries,
+        total: raw.system + raw.tool + raw.text + raw.code + summaries,
       }
       pressure = {
         tokens: tokenCount,
@@ -591,12 +762,26 @@ export async function collectDashboardSnapshot(
     }
   }
 
-  // A projection or successful model probe can fill in the current card on
-  // older hosts, but never backfill historical points or use ACP's manual cap.
-  const win = pressure?.window
-  const limits = timeline.limits.modelWindow === null && (win?.source === 'auto' || win?.source === 'projection')
-    ? limitsFor({ contextWindow: win.rawLimit, provider: win.provider ?? undefined, model: win.model ?? undefined }, nativeConfig)
-    : timeline.limits
+  const limits = currentLimits(timeline.limits, nativeConfig, agent, pressure?.window)
+  let manualGuides: DashboardSession['manualGuides']
+  if (!pressure) {
+    try {
+      const limit = env.explicitModelContextLimit
+      if (limit !== undefined && limit > 0) {
+        const { nudge } = kernelConfigFor({ ...env, modelContextLimit: limit })
+        manualGuides = {
+          window: { limit, source: 'explicit' },
+          thresholds: {
+            minPct: nudge.minContextLimitPct,
+            maxPct: nudge.maxContextLimitPct,
+            emergencyPct: nudge.emergencyThresholdPct,
+          },
+        }
+      }
+    } catch {
+      // Reading a disposed settings source must not hide the session history.
+    }
+  }
   const sessionView: DashboardSession = {
     id: String(selected.id),
     title,
@@ -604,6 +789,7 @@ export async function collectDashboardSnapshot(
     available: agent !== undefined && pressure !== null,
     reason: agent === undefined ? 'no-live-agent' : pressure === null ? 'status-unavailable' : null,
     pressure,
+    ...(manualGuides ? { manualGuides } : {}),
     breakdown,
     blocks,
     stats: {
@@ -613,8 +799,10 @@ export async function collectDashboardSnapshot(
       avgHitPct,
       peakTokens: timeline.peakTokens,
       totalPoints: timeline.totalPoints,
+      contextSavings: timeline.contextSavings,
       totalSavedTokens: timeline.totalSavedTokens,
       foldCount: timeline.foldCount,
+      usageTotals: timeline.usageTotals,
     },
     timeline: timeline.points,
     compactions: timeline.compactions,

@@ -73,6 +73,23 @@ function nonNegativeInt(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.round(value) : null
 }
 
+/** Read one provider report for status and the dashboard. A partial input
+ * reading can still be plotted, but cannot establish a complete call total. */
+export function readTokenUsage(value: unknown) {
+  const record = value && typeof value === 'object' ? value as UsageShape : {}
+  const input = nonNegativeInt(record.inputTokens)
+  const output = nonNegativeInt(record.outputTokens)
+  const cacheRead = nonNegativeInt(record.cacheReadTokens)
+  const cacheWrite = nonNegativeInt(record.cacheWriteTokens)
+  if (input === null || output === null) {
+    return { input, output, cacheRead, cacheWrite, total: null, derived: false }
+  }
+  const total = nonNegativeInt(record.totalTokens)
+  const reported = input + output + (cacheRead ?? 0) + (cacheWrite ?? 0)
+  const authoritative = total !== null && total >= output + (cacheRead ?? 0)
+  return { input, output, cacheRead, cacheWrite, total: authoritative ? total : reported, derived: !authoritative }
+}
+
 function eventSeq(event: SessionEvent, fallback: number): number {
   return typeof event.seq === 'number' && Number.isFinite(event.seq) ? event.seq : fallback
 }
@@ -165,28 +182,18 @@ export function sessionCostStats(events: readonly SessionEvent[]): SessionCostSt
   for (const event of events) {
     if (event.type === 'assistant/message') {
       assistantCalls += 1
-      const usage = (event.data as { usage?: unknown }).usage
-      if (usage === undefined || usage === null || typeof usage !== 'object') continue
-      const record = usage as UsageShape
-      const input = nonNegativeInt(record.inputTokens)
-      const output = nonNegativeInt(record.outputTokens)
-      if (input === null || output === null) continue
+      const { input, output, cacheRead, cacheWrite, total, derived } = readTokenUsage(event.data?.usage)
+      if (total === null) continue
       calls += 1
       uncachedInputTokens += input
       outputTokens += output
-      const cacheRead = nonNegativeInt(record.cacheReadTokens)
-      const cacheWrite = nonNegativeInt(record.cacheWriteTokens)
-      const total = nonNegativeInt(record.totalTokens)
-      const reported = input + output + (cacheRead ?? 0) + (cacheWrite ?? 0)
-      const authoritative = total !== null && total >= output + (cacheRead ?? 0)
-      const used = authoritative ? total : reported
-      totalTokens += used
-      if (!authoritative) derivedCalls++
+      totalTokens += total
+      if (derived) derivedCalls++
       cacheWriteTokens += cacheWrite ?? 0
       if (cacheRead !== null) {
         cacheCalls += 1
         cacheReadTokens += cacheRead
-        cacheMissTokens += used - output - cacheRead
+        cacheMissTokens += total - output - cacheRead
       }
       continue
     }

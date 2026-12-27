@@ -4,7 +4,7 @@ A context-compaction backend for [DeepSeek Harness](https://github.com/deepseek-
 
 Forked early on from [ranxianglei/billion-context](https://github.com/ranxianglei/billion-context) and maintained independently here since: the compaction kernel [acp-kernel](https://github.com/ranxianglei/acp-kernel) is vendored as-is in `kernel/`, and the DeepSeek Harness adapter layer (`src/`) is original work in this repo.
 
-> Version 0.11.0, still under development; DeepSeek Harness itself is also in public beta. Not for production use — later versions may introduce breaking changes.
+> Version 0.12.0, still under development; DeepSeek Harness itself is also in public beta. Not for production use — later versions may introduce breaking changes.
 
 [中文](./README.md)
 
@@ -24,7 +24,7 @@ The one exception: when the provider explicitly reports that the context window 
 Requires Node >= 20. Verified on this machine with DSH 0.4.0-alpha.1; earlier DSH lines have not been verified here, and the peer range stays on `>=0.4.0-alpha.1 <0.5.0-0`. New versions of this fork are installed from a GitHub tag (the npm package of the same name is still published by upstream). The bundle needs no manual configuration:
 
 ```bash
-dsh plugin --profile web add github:tao1020/dsh-proactive-compaction#v0.11.0
+dsh plugin --profile web add github:tao1020/dsh-proactive-compaction#v0.12.0
 ```
 
 This adds the package and [cordis.patch.yml](cordis.patch.yml) to the profile's composition layer. The patch does two things: it disables `compaction-basic` (a realm can host only one `ctx.compaction` backend), and it mounts this engine on the host plane, so the four tools below, the `/acp-prune` command, nudges, and the prompt section apply to every mode in that profile.
@@ -61,11 +61,16 @@ The web settings page gains a "Context Compression (ACP)" tab with a force-compr
 
 In the web client, open **Context insights** next to **Chat** at the top of a session to see context usage, cache hit rate, context composition, active compressed blocks, and estimated total tokens saved.
 
-- The model's actual context window comes from the session's request records. ACP's budget, whether set manually or calculated automatically, does not affect it.
-- The chart plots actual input tokens for the last 120 completed requests with usage data. DSH uses projected usage for the next request, so compaction can occur even when the chart stays below the threshold.
-- The DSH native compaction line uses each request's window and the settings available now, not a snapshot of past settings. The chart labels the line as an estimate if only defaults are available. It omits the line if native compaction is known to be off or the threshold cannot be calculated.
-- Markers appear on the first metered request after compaction and are grouped by source at each point. Expand the table below the chart to see the window and native threshold for each request.
-- Compaction history lists one row per summary. A single call can write several summaries. Where recorded, the source identifies an ACP tool call, a manual command, ACP overflow recovery, or native DSH compaction. The dashboard shows “Unknown” when evidence is missing rather than guessing from the curve.
+- Below the compaction count, the dashboard estimates the tokens and percentage saved compared with an uncompressed context. Net savings sum the size of the replaced content minus retained summaries and quotes. The percentage is net savings divided by (current usage + net savings). Some older records only support summary-text estimates. The dashboard withholds the percentage when required data is missing.
+- Expand “Cost details” for session-wide usage by chat and extra summary requests, plus input and cache changes around the latest compaction. For two requests on the same model and provider with cache data, enter rates per million tokens to compare those two input costs. Rates stay in the open panel. The log contains no bill, so this percentage cannot establish monetary savings for the session.
+- The header separates the model window, native DSH threshold and ACP input budget. Usage is shown as a share of both the model window and the ACP budget. A manual ACP budget only changes ACP reminders. For example, a 258,400-token window gives a default native threshold of 225,632. With a 1,024,000-token ACP budget, the first 45% reminder comes later at 460,800.
+- The current window comes from request records, with the same route's local projection or resolved window as a fallback. The chart uses the window recorded for each request and follows model changes.
+- DSH evaluates projected usage for the next request, so it can compact before measured input reaches the line. The chart applies the currently readable policy to each recorded window. Default estimates are labeled. The line disappears when native compaction is disabled or a threshold is unavailable.
+- Session totals count successful operations across the entire session. The chart counts only operations with a subsequent metered request in the selected range. Several summaries from one matched ACP tool invocation count once. Attempts without summaries are excluded. Summaries without sufficient evidence remain visible as unconfirmed.
+- The trend covers up to 120 recent metered requests. ACP guides are on by default. The right margin shows configured percentages and token values alongside the model window and DSH threshold. Levels above the chart appear separately until you select “Fit all limits”. An archived session can still display the current manual budget and reminders.
+- Green circles and vertical lines indicate ACP. Orange diamonds and vertical lines indicate DSH. Each line marks the first metered request after compaction. Multiple operations between requests share a line. Select the number, line or marker to inspect the corresponding records. Operation numbers stay fixed across filters and ranges.
+- History distinguishes ACP tool calls, manual commands, overflow recovery and native DSH compaction. Expand a row to see each summary’s time, source and estimated savings. The input change also includes new content between requests.
+- The visible text estimate excludes folded originals, media and request overhead. If no agent is live, the dashboard can read the selected session's history through the host's read-only interface.
 
 This read-only tab works locally. It makes no model calls, uses no tokens, writes nothing to the conversation, and leaves compaction policy unchanged.
 
