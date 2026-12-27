@@ -75,6 +75,17 @@ test('client bundle registers the Context insights conversation tab only', () =>
 
   const locale = locales[0]
   assert.ok(locale?.zh && locale?.en, 'zh and en locale tables registered')
+  const dashboardKeys = (table: Record<string, string>) => Object.keys(table).filter(k => k.startsWith('dash')).sort()
+  assert.deepEqual(dashboardKeys(locale.zh), dashboardKeys(locale.en))
+  for (const key of dashboardKeys(locale.zh)) {
+    assert.deepEqual(locale.zh[key]!.match(/\{\w+\}/g)?.sort(), locale.en[key]!.match(/\{\w+\}/g)?.sort(), key)
+  }
+  for (const table of [locale.zh, locale.en]) {
+    for (const key of ['dashModelWindow', 'dashNativeLine', 'dashCardWindow', 'dashAcpTool', 'dashAcpCommand',
+      'dashAcpOverflow', 'dashDsh', 'dashDshCommand', 'dashEstimated', 'dashUnknown', 'dashHistoryLegacy']) assert.ok(table[key], key)
+    assert.notEqual(table.dashModelWindow, table.dashCardWindow)
+    assert.match(table.dashHistoryCount!, /\{n\}/)
+  }
   assert.match(locale!.zh.paramModelLimitHint, /正整数/)
   assert.match(locale!.zh.paramModelLimitHint, /256000/)
   assert.match(locale!.zh.paramModelLimitHint, /覆盖自动识别/)

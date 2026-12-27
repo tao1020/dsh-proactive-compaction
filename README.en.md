@@ -59,7 +59,15 @@ The slash command `/acp-prune` has four subcommands: `status`, `compress`, `deco
 
 The web settings page gains a "Context Compression (ACP)" tab with a force-compression allowlist and a "Compression Analysis" view (pick a session .jsonl and count the compressibility of injected frames locally in the browser — nothing is uploaded and no model is called).
 
-The web client also ships a Context insights dashboard as a top conversation tab beside Chat, below the title bar (the same slot as the upstream proxy plugin's Context tab), so it takes no space in the left sidebar. It shows current context and window/thresholds, cumulative tokens saved (estimated per compression as shadowed tokens minus the new summary tokens), the per-request context-size trajectory (from provider usage in the session log), cache hit rate, context composition, and active compressed blocks. It is a local read-only view: no model calls, no token cost, and nothing is written into the conversation.
+In the web client, open **Context insights** next to **Chat** at the top of a session to see context usage, cache hit rate, context composition, active compressed blocks, and estimated total tokens saved.
+
+- The model's actual context window comes from the session's request records. ACP's budget, whether set manually or calculated automatically, does not affect it.
+- The chart plots actual input tokens for the last 120 completed requests with usage data. DSH uses projected usage for the next request, so compaction can occur even when the chart stays below the threshold.
+- The DSH native compaction line uses each request's window and the settings available now, not a snapshot of past settings. The chart labels the line as an estimate if only defaults are available. It omits the line if native compaction is known to be off or the threshold cannot be calculated.
+- Markers appear on the first metered request after compaction and are grouped by source at each point. Expand the table below the chart to see the window and native threshold for each request.
+- Compaction history lists one row per summary. A single call can write several summaries. Where recorded, the source identifies an ACP tool call, a manual command, ACP overflow recovery, or native DSH compaction. The dashboard shows “Unknown” when evidence is missing rather than guessing from the curve.
+
+This read-only tab works locally. It makes no model calls, uses no tokens, writes nothing to the conversation, and leaves compaction policy unchanged.
 
 ## Configuration
 

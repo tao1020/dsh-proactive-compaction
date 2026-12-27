@@ -88,8 +88,13 @@ export function encodeAcpBlockLedger(payload: AcpBlockLedgerPayload): ContentBlo
  * the tier-1 fallback rather than brick the session.
  */
 export function decodeAcpBlockLedger(rawOutput: unknown): AcpBlockLedgerPayload {
+  return readAcpBlockLedger(rawOutput) ?? {}
+}
+
+/** Unlike the replay fallback, attribution needs to distinguish an empty ledger from no marker. */
+function readAcpBlockLedger(rawOutput: unknown): AcpBlockLedgerPayload | undefined {
   try {
-    if (!Array.isArray(rawOutput)) return {}
+    if (!Array.isArray(rawOutput)) return undefined
     for (const block of rawOutput) {
       if (block === null || typeof block !== 'object') continue
       const candidate = block as { type?: unknown; text?: unknown }
@@ -123,9 +128,9 @@ export function decodeAcpBlockLedger(rawOutput: unknown): AcpBlockLedgerPayload 
        if (isStringArray(record.verifiedReadings)) result.verifiedReadings = [...record.verifiedReadings]
        return result
     }
-    return {}
+    return undefined
   } catch {
-    return {}
+    return undefined
   }
 }
 
@@ -143,28 +148,18 @@ export function isPluginWrittenCompaction(data: {
   tier?: unknown
   kernelBlockId?: unknown
 }): boolean {
-  const embedded = decodeAcpBlockLedger(data.rawOutput)
-  if (data.rawOutput === undefined) return true
-  if (Array.isArray(data.rawOutput)) {
-    for (const block of data.rawOutput) {
-      if (block === null || typeof block !== "object") continue;
-      const candidate = block as { type?: unknown; text?: unknown };
-      if (candidate.type !== "text" || typeof candidate.text !== "string") continue;
-      try {
-        const parsed: unknown = JSON.parse(candidate.text);
-        if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) &&
-            (parsed as Record<string, unknown>)[ACP_BLOCK_LEDGER_MARKER] === ACP_BLOCK_LEDGER_VERSION) return true;
-      } catch {
-        // 不是账本 JSON；继续扫描其他内容块。
-      }
-    }
-  }
-  return (
-    embedded.tier !== undefined ||
-    typeof embedded.kernelBlockId === 'string' ||
-    data.tier === 1 ||
-    data.tier === 2 ||
-    data.tier === 3 ||
-    typeof data.kernelBlockId === 'string'
-  )
+  return data.rawOutput === undefined || acpLedgerEvidence(data) !== undefined
+}
+
+/** Positive evidence only. Absence of rawOutput is a compatibility rule for replay, not a source. */
+export function acpLedgerEvidence(data: {
+  rawOutput?: unknown
+  tier?: unknown
+  kernelBlockId?: unknown
+}): AcpBlockLedgerPayload | undefined {
+  const embedded = readAcpBlockLedger(data.rawOutput)
+  if (embedded !== undefined) return embedded
+  if (typeof data.kernelBlockId === 'string') return { kernelBlockId: data.kernelBlockId }
+  if (data.tier === 1 || data.tier === 2 || data.tier === 3) return { tier: data.tier }
+  return undefined
 }
