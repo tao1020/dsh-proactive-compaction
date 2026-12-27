@@ -1,4 +1,6 @@
 export * from "./types.js";
+export { nativeStatus } from "./native.js";
+export { nativeIndexBytes } from "./search/doc-cache.js";
 export { createCore } from "./compress.js";
 export type {
   Ports,

@@ -4,9 +4,9 @@
 
 > **Fork** — [tao1020/dsh-proactive-compaction](https://github.com/tao1020/dsh-proactive-compaction) publishes installable builds on [GitHub Releases](https://github.com/tao1020/dsh-proactive-compaction/releases). The npm package is maintained by [JiewiW/dsh-proactive-compaction](https://github.com/JiewiW/dsh-proactive-compaction).
 
-> **⚠️ Beta** — this project (v0.12.0) and the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) are both in **public beta**: do not use in engineering / production environments.
+> **⚠️ Beta** — this project (v0.13.0) and the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) are both in **public beta**: do not use in engineering / production environments.
 
-Model-driven context management (Active Context Pruning / ACP) for the DeepSeek Harness. Its design derives from [billion-context-pi](https://github.com/ranxianglei/billion-context-pi), and it depends on the compression core ([acp-kernel](https://github.com/ranxianglei/acp-kernel)), used verbatim as a pinned dependency.
+Model-driven context management (Active Context Pruning / ACP) for the DeepSeek Harness. Its design derives from [billion-context-pi](https://github.com/ranxianglei/billion-context-pi). The compression core is based on [acp-kernel](https://github.com/ranxianglei/acp-kernel) and maintained in this repository.
 
 ## 📚 Documents
 
@@ -14,6 +14,7 @@ Model-driven context management (Active Context Pruning / ACP) for the DeepSeek 
 |---|---|
 | [Home (web)](index.md) | GitHub Pages landing page — intro, philosophy video, quick links |
 | [Installation & verification](INSTALL.md) | Mount in a real DSH deployment; step-by-step verification checklist; rollback |
+| [Optional Rust core](native-core-design.md) | Fallback rules, memory accounting and reproducible comparisons with TypeScript |
 | [Porting feasibility analysis](dsh-porting-analysis.md) | Initial study: Pi ↔ DSH API mapping, the core difficulty (no in-memory message rewrite hook), three porting paths |
 | [Porting verification report](dsh-porting-verification.md) | The verified evidence behind every claim, plus the **v0.1.1 long-session battle report** (6 bugs found and fixed in real use) |
 | [Configurable prompts design](configurable-prompts-design.md) | Design review draft: per-stage prompt overrides (nudge / range table / system prompt / tool descriptions) via `config.prompts`, template + named placeholders, build-time validation |

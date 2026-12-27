@@ -32,6 +32,15 @@ export function indexToRef(index: number): string {
 }
 
 export function refToIndex(ref: string): number | null {
+  if (ref.length === 6 && ref[0] === "m") {
+    let n = 0;
+    for (let i = 1; i < 6; i++) {
+      const digit = ref.charCodeAt(i) - 48;
+      if (digit < 0 || digit > 9) break;
+      n = n * 10 + digit;
+      if (i === 5) return n || null;
+    }
+  }
   const match = REF_PATTERN.exec(ref.trim().toLowerCase());
   if (!match) return null;
   const index = Number(match[1]);
@@ -84,13 +93,24 @@ export interface AssignRefsOptions {
   shouldSkip?: (message: CoreMessage) => boolean;
 }
 
+// V8 spreads large string-keyed dictionaries through an expensive generic
+// copy. Copy the same own enumerable keys, not an inverse of byRaw: old
+// sessions can retain extra bindings. Preserve spread semantics for special
+// keys and symbols. Numeric-keyed byRaw is already fast with spread.
+function copyByRef(source: MessageRefMap["byRef"]): MessageRefMap["byRef"] {
+  if (Object.hasOwn(source, "__proto__") || Object.getOwnPropertySymbols(source).length) return { ...source };
+  const result: MessageRefMap["byRef"] = {};
+  for (const key of Object.keys(source)) result[key] = source[key]!;
+  return result;
+}
+
 export function assignRefs(
   messages: CoreMessage[],
   options: AssignRefsOptions,
 ): AssignRefsResult {
   const map: MessageRefMap = {
     byRaw: { ...options.existing.byRaw },
-    byRef: { ...options.existing.byRef },
+    byRef: messages.length >= 256 ? copyByRef(options.existing.byRef) : { ...options.existing.byRef },
   };
   let cursor =
     Number.isInteger(options.nextIndex) && options.nextIndex >= MIN_INDEX

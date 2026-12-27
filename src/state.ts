@@ -92,8 +92,7 @@ function rebuildKernelBlocks(events: readonly SessionEvent[]): CompressionBlock[
 }
 
 /** The next kernel block id after the rehydrated blocks (or the initial 1). */
-function nextBlockIdAfter(events: readonly SessionEvent[]): number {
-  const blocks = rebuildKernelBlocks(events)
+function nextBlockIdAfter(blocks: readonly CompressionBlock[]): number {
   let max = 0
   for (const block of blocks) {
     const num = Number(block.blockId.slice(1))
@@ -138,7 +137,7 @@ export class AcpStateStore {
     const events = sessionEventsOf(session)
     if (events.some((event) => event.type === 'compaction/summary')) {
       state.blocks = rebuildKernelBlocks(events)
-      state.nextBlockId = nextBlockIdAfter(events)
+      state.nextBlockId = nextBlockIdAfter(state.blocks)
       state.nextRunId = nextRunIdAfter(state.blocks)
     }
     this.states.set(id, state)

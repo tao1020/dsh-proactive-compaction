@@ -1,4 +1,5 @@
 import type { CoreMessage } from "./types.js";
+import { nativeCore, nativeFailure } from "./native.js";
 
 function isAssistantAct(msg: CoreMessage): boolean {
   return (
@@ -121,7 +122,9 @@ export interface IntegrityWithdrawals {
  *  build-per-turn cuts the dominant term of the O(n²) recommend screening.
  *  Build via {@link buildIntegrityPre}; omit the parameter to compute inline
  *  (single-call paths keep the legacy behavior). */
-export interface IntegrityPre {
+export type IntegrityPre = FullIntegrity | PairIntegrity;
+
+interface FullIntegrity {
   reasoningIds: Set<string>;
   callIds: Set<string>;
   /** The tool-call messages themselves (id present) — the fixed-point pair
@@ -132,8 +135,52 @@ export interface IntegrityPre {
   groups: string[][];
 }
 
+export interface PairIntegrity {
+  pairs: Uint32Array;
+  byId: Map<string, number>;
+  hasSubIds: boolean;
+}
+
+// With unique ids, a single call per tool id and no reasoning messages, the
+// two sides of every exchange are disjoint. Preserve first-result semantics.
+function pairIntegrity(messages: CoreMessage[]): PairIntegrity | undefined {
+  const byId = new Map<string, number>();
+  const results = new Map<string, number>();
+  let hasSubIds = false;
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i]!;
+    if (!m.id || typeof m.id !== "string" || m.contentType === "reasoning" || byId.has(m.id)) return;
+    if (m.id.includes("#")) hasSubIds = true;
+    byId.set(m.id, i);
+    if (m.contentType === "tool-result" && typeof m.toolCallId === "string" && !results.has(m.toolCallId)) {
+      results.set(m.toolCallId, i);
+    }
+  }
+  const pairs = new Uint32Array(results.size * 2);
+  let k = 0;
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i]!;
+    if (m.role !== "assistant" || m.contentType !== "tool-call" || typeof m.toolCallId !== "string") continue;
+    const end = results.get(m.toolCallId);
+    if (end === undefined) continue;
+    if (end < 0) return;
+    results.set(m.toolCallId, -1);
+    pairs[k++] = i;
+    pairs[k++] = end;
+  }
+  return { pairs: pairs.subarray(0, k), byId, hasSubIds };
+}
+
 /** One-pass build of {@link IntegrityPre} for a message array. */
 export function buildIntegrityPre(messages: CoreMessage[]): IntegrityPre {
+  if (messages.length >= 256 && nativeCore()) {
+    const fast = pairIntegrity(messages);
+    if (fast) return fast;
+  }
+  return fullIntegrity(messages);
+}
+
+function fullIntegrity(messages: CoreMessage[]): FullIntegrity {
   const reasoningIds = new Set<string>();
   const callIds = new Set<string>();
   const callMessages: CoreMessage[] = [];
@@ -161,7 +208,7 @@ export function buildIntegrityPre(messages: CoreMessage[]): IntegrityPre {
     callMessages,
     callIdByMessageId,
     resultIdByCallId,
-    groups: computeTurnGroups(messages),
+    groups: reasoningIds.size ? computeTurnGroups(messages) : [],
   };
 }
 
@@ -201,12 +248,32 @@ export function computeIntegrityWithdrawals(
   pre?: IntegrityPre,
   invisibleIds?: ReadonlySet<string>,
 ): IntegrityWithdrawals {
+  if (!foldedIds.size) return { withdrawn: new Set(), splitTurnCount: 0, splitPairCount: 0 };
+  const index = pre ?? buildIntegrityPre(messages);
+  if ("pairs" in index) {
+    const api = nativeCore();
+    if (api) {
+      const folded = new Uint8Array(messages.length);
+      for (const id of foldedIds) {
+        const i = index.byId.get(id);
+        if (i !== undefined) folded[i] = 1;
+      }
+      try {
+        const split = api.splitPairs(index.pairs, folded);
+        const withdrawn = new Set<string>();
+        for (const i of split) withdrawn.add(messages[i]!.id);
+        return { withdrawn, splitTurnCount: 0, splitPairCount: split.length / 2 };
+      } catch (error) {
+        nativeFailure(error);
+      }
+    }
+  }
   const remaining = new Set(foldedIds);
   const withdrawn = new Set<string>();
   const handledTurns = new Set<number>();
   const handledPairs = new Set<string>();
 
-  const built = pre ?? buildIntegrityPre(messages);
+  const built = "pairs" in index ? fullIntegrity(messages) : index;
   const reasoningIds = built.reasoningIds;
   const callIds = built.callIds;
   const callIdByMessageId = built.callIdByMessageId;

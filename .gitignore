@@ -13,6 +13,8 @@ scratch-*
 docs/fix-issue-*-plan.md
 docs/video-script.md
 .npm-cache/
+/kernel/native/target/
+/native/*.node
 
 # pnpm-lock.yaml is a local artifact — this repo tracks package-lock.json and
 # CI installs with `npm ci --legacy-peer-deps`; a pnpm lock is never committed.

@@ -2,9 +2,9 @@
 
 A context-compaction backend for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness). When a conversation grows long, it nudges the model to compact. Which span to compress and what the summary says are decided by the model, not by the plugin.
 
-Forked early on from [ranxianglei/billion-context](https://github.com/ranxianglei/billion-context) and maintained independently here since: the compaction kernel [acp-kernel](https://github.com/ranxianglei/acp-kernel) is vendored as-is in `kernel/`, and the DeepSeek Harness adapter layer (`src/`) is original work in this repo.
+Forked early on from [ranxianglei/billion-context](https://github.com/ranxianglei/billion-context) and maintained independently here since. The code in `kernel/` is based on [acp-kernel](https://github.com/ranxianglei/acp-kernel). The DeepSeek Harness adapter layer (`src/`) is original work in this repo.
 
-> Version 0.12.0, still under development; DeepSeek Harness itself is also in public beta. Not for production use — later versions may introduce breaking changes.
+> Version 0.13.0, still under development; DeepSeek Harness itself is also in public beta. Not for production use — later versions may introduce breaking changes.
 
 [中文](./README.md)
 
@@ -24,7 +24,7 @@ The one exception: when the provider explicitly reports that the context window 
 Requires Node >= 20. Verified on this machine with DSH 0.4.0-alpha.1; earlier DSH lines have not been verified here, and the peer range stays on `>=0.4.0-alpha.1 <0.5.0-0`. New versions of this fork are installed from a GitHub tag (the npm package of the same name is still published by upstream). The bundle needs no manual configuration:
 
 ```bash
-dsh plugin --profile web add github:tao1020/dsh-proactive-compaction#v0.12.0
+dsh plugin --profile web add github:tao1020/dsh-proactive-compaction#v0.13.0
 ```
 
 This adds the package and [cordis.patch.yml](cordis.patch.yml) to the profile's composition layer. The patch does two things: it disables `compaction-basic` (a realm can host only one `ctx.compaction` backend), and it mounts this engine on the host plane, so the four tools below, the `/acp-prune` command, nudges, and the prompt section apply to every mode in that profile.
@@ -43,6 +43,12 @@ Restart `dsh`, then open a new session and run `/acp-prune status` or have the m
 ```
 
 Install prerequisites, custom composition lines, and verification steps are in [docs/INSTALL.md](docs/INSTALL.md).
+
+### Optional Rust acceleration
+
+Starting with `v0.13.0`, Rust can speed up history searches, selected long-session checks and CJK token estimates without changing compression rules or session formats. **The Git install above runs TypeScript and does not include the addon.** For Rust, use the [release package](https://github.com/tao1020/dsh-proactive-compaction/releases/tag/v0.13.0) for your OS and architecture, or build the plugin and addon from the same commit.
+
+The default `ACP_NATIVE=auto` falls back to TypeScript if the addon is missing or a call throws. To disable it, set `ACP_NATIVE=off` before restarting the DSH process. See [setup and verification](docs/INSTALL.md) and [measurements and limitations](docs/native-core-design.md).
 
 ## What you get
 
@@ -122,15 +128,22 @@ Design background and full details are in [docs/](docs/).
 ## Development
 
 ```bash
-npm install
-npm run typecheck
-npm test
-npm run build
-npm run analyze:compressibility -- <session.jsonl> --pretty
+npm ci --legacy-peer-deps
 ```
 
-`kernel/` is the vendored upstream compaction kernel; `src/` is the DeepSeek Harness adapter layer (session-event projection, persistence transactions, tools, nudges, settings, status frames). `dist/index.js` is self-contained and links only to `@deepseek-ai/*` seam packages supplied by the host. Tests are in `tests/` and design documents in `docs/`.
+Build the kernel before running checks. The full test suite needs Node 22.15 or newer.
+
+```bash
+npm run build:kernel
+```
+
+```bash
+npm run typecheck
+npm test
+```
+
+`npm run build` rebuilds the plugin; `npm run build:native` separately builds the local addon. Run `npm run analyze:compressibility -- <session.jsonl> --pretty` for a session report. `src/` integrates with DSH. `dist/index.js` inlines the TypeScript kernel and uses the host's `@deepseek-ai/*` packages.
 
 ## Origin and license
 
-MIT. The compaction kernel [acp-kernel](https://github.com/ranxianglei/acp-kernel) comes from ranxianglei, is vendored as-is in `kernel/`, and is inlined into `dist/` at build time. The default behavior follows the design baseline of [billion-context-pi](https://github.com/ranxianglei/billion-context-pi), and the ACP approach originates from [opencode-acp](https://github.com/ranxianglei/opencode-acp); all three are MIT. The adapter layer is original work in this repo. License texts are in [LICENSE](LICENSE), [LICENSE-acp-kernel](LICENSE-acp-kernel), and [NOTICE](NOTICE).
+MIT. The compaction kernel [acp-kernel](https://github.com/ranxianglei/acp-kernel) comes from ranxianglei and is maintained in this repository. The default behavior follows the design baseline of [billion-context-pi](https://github.com/ranxianglei/billion-context-pi), and the ACP approach originates from [opencode-acp](https://github.com/ranxianglei/opencode-acp); all three are MIT. The adapter layer is original work in this repo. License texts are in [LICENSE](LICENSE), [LICENSE-acp-kernel](LICENSE-acp-kernel), and [NOTICE](NOTICE).

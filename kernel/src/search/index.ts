@@ -18,6 +18,12 @@ import type { SearchDoc, ScoredBlock, MessageInput } from "./types.js";
 import type { SearchResult, SearchOptions, RoleWeights } from "./types.js";
 import { clampPrefix, clampWindow } from "../truncate.js";
 import { DEFAULT_ALGORITHM, DEFAULT_ROLE_WEIGHTS } from "./types.js";
+import { nativeCore, nativeFailure } from "../native.js";
+import { canIndex, indexedDoc } from "./doc-cache.js";
+import { tokenize } from "./tokenizer.js";
+import { bm25Algorithm } from "./algorithms/bm25.js";
+import { fuzzyAlgorithm, queryGrams } from "./algorithms/fuzzy.js";
+import { hybridAlgorithm } from "./algorithms/hybrid.js";
 
 /** Build SearchDoc[] from all blocks (active AND inactive) of the state. */
 export function blockDocs(state: CompressionState): SearchDoc[] {
@@ -53,26 +59,77 @@ export function messageDocs(msgs: MessageInput[]): SearchDoc[] {
   }));
 }
 
-function applyRoleWeight(
-  scored: ScoredBlock[],
-  docs: SearchDoc[],
-  rw: Required<RoleWeights>,
-): ScoredBlock[] {
-  if (docs.length === 0) return scored;
-  const docByRef = new Map(docs.map((d) => [d.ref, d]));
-  return scored.map((s) => {
-    const doc = docByRef.get(s.ref);
-    if (!doc) return s;
-    const w =
-      doc.kind === "message"
-        ? doc.role === "user"
-          ? rw.user
-          : doc.role === "assistant"
-            ? rw.assistant
-            : rw.tool
-        : rw.block;
-    return { ref: s.ref, score: s.score * w };
-  });
+function roleWeight(doc: SearchDoc, rw: Required<RoleWeights>): number {
+  if (doc.kind !== "message") return rw.block;
+  return doc.role === "user" ? rw.user : doc.role === "assistant" ? rw.assistant : rw.tool;
+}
+
+// UTF-8 cannot round-trip a lone JS surrogate. Use the reference scorer for
+// that corpus, and for duplicate refs (whose last document wins by design).
+const loneSurrogate = /[\ud800-\udfff]/u;
+function rankNative(docs: SearchDoc[], query: string, mode: number, rw: Required<RoleWeights>,
+                    minimum: number, limit: number): number[] | undefined {
+  if (mode < 0 || !Number.isSafeInteger(limit) || limit < 0 || !Number.isFinite(minimum)) return;
+  const api = nativeCore();
+  if (!api || loneSurrogate.test(query)) return;
+  const n = docs.length;
+  const refs = new Set<string>();
+  const weights = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const doc = docs[i]!;
+    if (refs.has(doc.ref) || !canIndex(doc.text)) return;
+    refs.add(doc.ref);
+    weights[i] = roleWeight(doc, rw);
+    if (!Number.isFinite(weights[i])) return;
+  }
+  const terms = mode === 2 ? [] : tokenize(query, { stem: true });
+  const grams = mode === 1 ? new Uint32Array() : Uint32Array.from(queryGrams(query),
+    (g) => (g.charCodeAt(0) << 16) | g.charCodeAt(1));
+  const idf = new Float64Array(n + 1);
+  if (terms.length) {
+    for (let df = 1; df <= n; df++) idf[df] = Math.log(1 + (n - df + 0.5) / (df + 0.5));
+  }
+  try {
+    // Do not pin an unbounded set of evicted indexes until the end of a
+    // search. Close each batch at 16 MiB (plus at most one document). Count
+    // repeated handles conservatively. Normal searches need only one batch.
+    const scores = new Float64Array(2 * n);
+    const df = new Uint32Array(terms.length);
+    const ends: number[] = [];
+    let total = 0, bytes = 0;
+    let handles: object[] = [];
+    for (let i = 0; i < n; i++) {
+      const item = indexedDoc(docs[i]!.text, api);
+      handles.push(item.handle);
+      bytes += item.bytes;
+      if (bytes < 16 * 1024 * 1024 && i + 1 < n) continue;
+      // Only BM25 needs corpus statistics. Fuzzy-only batches can be
+      // scored immediately, even when their indexes will not fit the LRU.
+      if (!terms.length || (i + 1 === n && !ends.length)) {
+        api.scoreBatch(handles, terms, grams, idf, scores, i + 1 - handles.length);
+      } else {
+        total += api.queryStats(handles, terms, df);
+        ends.push(i + 1);
+        if (i + 1 === n) break; // Score this batch without revisiting the LRU.
+      }
+      handles = [];
+      bytes = 0;
+    }
+    // Only earlier batches require a second lookup. Use global document
+    // frequencies, average length and a single final top K.
+    for (let b = ends.length - 1; b >= 0; b--) {
+      const start = ends[b - 1] ?? 0;
+      if (ends[b] !== n) {
+        for (let i = start; i < ends[b]!; i++) handles.push(indexedDoc(docs[i]!.text, api).handle);
+      }
+      api.scoreBatch(handles, terms, grams, idf, scores, start, { df, average: total / n });
+      handles = [];
+    }
+    return api.rank(scores, weights, { mode, minimum, limit: Math.min(limit, n) });
+  } catch (error) {
+    nativeFailure(error);
+    return;
+  }
 }
 
 function runSearch(
@@ -90,37 +147,33 @@ function runSearch(
   if (!algo) return [];
   if (docs.length === 0) return [];
 
-  const scoredOrPromise = algo.score(docs, query);
-
-  const buildResults = (weighted: ScoredBlock[]): SearchResult[] => {
-    const byRef = new Map(docs.map((d) => [d.ref, d]));
-    return weighted
-      .map((s): SearchResult | null => {
-        const doc = byRef.get(s.ref);
-        if (!doc) return null;
-        return {
-          kind: doc.kind,
-          ref: doc.ref,
-          blockId: doc.blockId,
-          tier: doc.tier ?? 1,
-          score: s.score,
-          title: doc.title,
-          preview: makePreview(doc.text, query, previewLength),
-          role: doc.role,
-          tokens: doc.tokens,
-        };
-      })
-      .filter((r): r is SearchResult => r !== null && r.score >= minScore)
-      .sort((a, b) => b.score - a.score)
-      .slice(0, limit);
-  };
-
-  if (scoredOrPromise instanceof Promise) {
-    return scoredOrPromise.then((raw) =>
-      buildResults(applyRoleWeight(raw, docs, rw)),
-    );
+  const result = (doc: SearchDoc, score: number): SearchResult => ({
+    kind: doc.kind, ref: doc.ref, blockId: doc.blockId, tier: doc.tier ?? 1,
+    score, title: doc.title, preview: makePreview(doc.text, query, previewLength),
+    role: doc.role, tokens: doc.tokens,
+  });
+  // Identity matters: a host may replace a built-in by registering its name.
+  const mode = algo === hybridAlgorithm ? 0 : algo === bm25Algorithm ? 1 : algo === fuzzyAlgorithm ? 2 : -1;
+  const ranked = rankNative(docs, query, mode, rw, minScore, limit);
+  if (ranked) {
+    const hits: SearchResult[] = [];
+    for (let i = 0; i < ranked.length; i += 2) hits.push(result(docs[ranked[i]!]!, ranked[i + 1]!));
+    return hits;
   }
-  return buildResults(applyRoleWeight(scoredOrPromise, docs, rw));
+
+  const buildResults = (raw: ScoredBlock[]): SearchResult[] => {
+    const byRef = new Map(docs.map((d) => [d.ref, d]));
+    const hits: { doc: SearchDoc; score: number }[] = [];
+    for (const s of raw) {
+      const doc = byRef.get(s.ref);
+      if (!doc) continue;
+      const score = s.score * roleWeight(doc, rw);
+      if (score >= minScore) hits.push({ doc, score });
+    }
+    return hits.sort((a, b) => b.score - a.score).slice(0, limit).map((s) => result(s.doc, s.score));
+  };
+  const scored = algo.score(docs, query);
+  return scored instanceof Promise ? scored.then(buildResults) : buildResults(scored);
 }
 
 /** Sync entry — throws for async algorithms. Pass docs from blockDocs() + messageDocs(). */

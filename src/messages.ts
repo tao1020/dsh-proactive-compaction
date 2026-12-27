@@ -524,6 +524,60 @@ export function surfaceEventsOf(session: Session): SessionEvent[] {
     .filter((event): event is SessionEvent => event !== undefined)
 }
 
+interface LogProjection {
+  events: readonly SessionEvent[]
+  rows: CoreMessage[]
+  chars: number
+  names: Map<string, string>
+  unresolved: Set<string>
+}
+
+// Only the latest immutable snapshot of a live session is retained. An older
+// result may gain a name on append; a duplicate call can even change one.
+let projected = new WeakMap<Session, LogProjection>()
+// Cap retained derived text per live session. The full uncached projection
+// is still returned even if a single very large tool result exceeds the cap.
+const projectionCharLimit = 16 * 1024 * 1024
+
+function extendProjection(events: readonly SessionEvent[], prev?: LogProjection): LogProjection | undefined {
+  if (prev && prev.events.length > events.length) prev = undefined
+  if (prev && prev.events !== events) {
+    for (let i = 0; i < prev.events.length; i++) {
+      if (events[i] !== prev.events[i]) { prev = undefined; break }
+    }
+  }
+  const start = prev?.events.length ?? 0
+  if (prev && start === events.length) return prev
+  for (let i = start; i < events.length; i++) {
+    const e = events[i]!
+    if (!Object.isFrozen(e) || !Object.isFrozen(e.data)) return undefined
+    // Either side of a checkpoint join can be appended independently.
+    if (e.type === 'compaction/summary' || isCheckpointNode(e)) prev = undefined
+  }
+  let tail = prev ? events.slice(start) : events
+  let added = buildToolCallIndex(tail)
+  if (prev) {
+    for (const [key, name] of added) {
+      if (prev.unresolved.has(key) || (prev.names.has(key) && prev.names.get(key) !== name)) {
+        prev = undefined
+        tail = events
+        added = buildToolCallIndex(events)
+        break
+      }
+    }
+  }
+  const names = prev?.names ?? new Map<string, string>()
+  for (const [key, name] of added) names.set(key, name)
+  const fresh = eventsToCoreMessages(tail, names)
+  const unresolved = prev?.unresolved ?? new Set<string>()
+  let chars = prev?.chars ?? 0
+  for (const row of fresh) {
+    chars += row.text?.length ?? 0
+    if (row.contentType === 'tool-result' && !names.has(row.toolCallId ?? '')) unresolved.add(row.toolCallId ?? '')
+  }
+  return { events, names, unresolved, chars, rows: prev ? prev.rows.concat(fresh) : fresh }
+}
+
 /**
  * ALL message-type events in log order — the visible surface PLUS everything
  * shadowed by compression. The ACP kernel deactivates any block whose consumed
@@ -531,8 +585,19 @@ export function surfaceEventsOf(session: Session): SessionEvent[] {
  * to anchor a block boundary that cannot find its messages, so T2/T3
  * distillation requires the full log, not just the visible surface.
  */
-export function allLogMessages(session: import('@deepseek-ai/dsh-session').Session): CoreMessage[] {
-  return eventsToCoreMessages(sessionEventsOf(session))
+export function allLogMessages(session: Session): CoreMessage[] {
+  const events = sessionEventsOf(session)
+  if (events.length < 256 || !Object.isFrozen(events)) return eventsToCoreMessages(events)
+  const prev = projected.get(session)
+  // Drop ownership before extending: a failed projection must not leave a
+  // partially updated index on the old snapshot.
+  projected.delete(session)
+  const next = extendProjection(events, prev)
+  if (!next) return eventsToCoreMessages(events)
+  if (next.chars > projectionCharLimit) return next.rows
+  projected.set(session, next)
+  // projectEvent produces flat rows. Callers may mutate their private copies.
+  return next.rows.map(row => ({ ...row }))
 }
 
 /** Extract the model-facing text of any surface message event. */
@@ -848,6 +913,11 @@ export function setForcedCompressPlugins(plugins: Iterable<string> | undefined):
   const next = new Set<string>()
   for (const name of plugins ?? []) {
     if (typeof name === 'string' && name.length > 0) next.add(name)
+  }
+  // Re-sync runs every step. Only a genuine change affects the provenance
+  // of earlier rows, even in sessions that didn't append anything.
+  if (next.size !== forcedCompressPlugins.size || [...next].some(name => !forcedCompressPlugins.has(name))) {
+    projected = new WeakMap()
   }
   forcedCompressPlugins = next
 }

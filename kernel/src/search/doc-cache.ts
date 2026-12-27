@@ -7,38 +7,25 @@
  * entire corpus (segmenter pass ≈ 0.1–0.6s/MB cold, content-dependent) plus
  * re-lowercased it and rebuilt the bigram set for each channel: a 5MB session
  * cost seconds PER CALL, growing linearly with session length. With the cache
- * the corpus is processed once; later searches are O(docs × query-terms).
+ * a corpus that fits is indexed once; later searches reuse the features.
  *
- * Keyed by doc text (immutable), bounded by total cached SOURCE CHARS. Eviction
- * is least-recently-used: a hit re-inserts the doc at the tail, so the docs a
- * host keeps re-touching are retained. LRU helps when access is HETEROGENEOUS
- * (a hot subset across many queries; a long-lived multi-session process). It
- * does NOT help when every call re-scans the ENTIRE corpus below the cap — no
- * hot subset exists, the window slides past every doc each call, and
- * (corpus − cap) is re-tokenized every time.
- *
- * Sizing consequence: if your corpus exceeds the cap and each search rescans
- * it whole, the ONLY setting that stops re-tokenization is
- * setDocCacheCap(≥ corpus) (or Infinity). Do NOT lower the cap to save memory
- * there — it trades bounded memory for a full re-tokenize of the excess on
- * EVERY call. The default (8MB) suits hosts running many sessions that cannot
- * afford to pin one corpus.
- *
- * The cap is in SOURCE CHARS, a loose proxy for retained heap: feature memory
- * scales with DISTINCT token/bigram count, content-dependent (≈ 2×–49× per
- * source char, latin prose → high-entropy CJK). The cap bounds billed chars,
- * not a hard memory limit.
+ * A text has one LRU slot: JS features OR an immutable native index. Both
+ * count against the source-character cap (8 Mi by default). The native
+ * entries also share a 256 MiB payload budget. An active native search
+ * batches handles at 16 MiB plus at most one document. Neither cap bounds
+ * RSS: GC may lag and TS features are billed only by source length. A full
+ * scan larger than either cap can evict every entry before its next use.
  *
  * The cap is MODULE-GLOBAL — setDocCacheCap() sets process-wide state shared
  * by every acp-kernel consumer in the process. Fine while one consumer runs
  * per process; a per-scope cache (keyed by doc ref) would let a host scope a
  * cap to one session instead (see #227).
  *
- * Hosts that want to release the memory eagerly on session shutdown/switch
- * can call clearDocFeatures() (optional: the cap already bounds it).
+ * Hosts can drop the cache's references with clearDocFeatures().
  */
 
-import { charBigrams, tfMap } from "./tokenizer.js";
+import { indexCjkTokens, charBigrams, tfMap } from "./tokenizer.js";
+import type { IndexedDoc, NativeCore } from "../native.js";
 
 export interface DocFeatures {
   /** Stemmed term frequencies (BM25 channel). */
@@ -53,8 +40,14 @@ export interface DocFeatures {
 
 const DEFAULT_CAP_CHARS = 8 * 1024 * 1024;
 let capChars = DEFAULT_CAP_CHARS;
-const cache = new Map<string, DocFeatures>();
+const MAX_INDEX_BYTES = 256 * 1024 * 1024;
+const cache = new Map<string, DocFeatures | IndexedDoc>();
 let cachedChars = 0;
+let cachedBytes = 0;
+
+export function nativeIndexBytes(): number {
+  return cachedBytes;
+}
 
 function build(text: string): DocFeatures {
   const tf = tfMap(text, true);
@@ -64,46 +57,64 @@ function build(text: string): DocFeatures {
   return { tf, len, lower, grams: new Set(charBigrams(lower)) };
 }
 
+function trim(): void {
+  while ((cachedChars > capChars || cachedBytes > MAX_INDEX_BYTES) && cache.size) {
+    const key = cache.keys().next().value!;
+    const item = cache.get(key)!;
+    if ("bytes" in item) cachedBytes -= item.bytes;
+    cachedChars -= key.length;
+    cache.delete(key);
+  }
+}
+
+function remember<T extends DocFeatures | IndexedDoc>(text: string, item: T): T {
+  const bytes = "bytes" in item ? item.bytes : 0;
+  if (!text || text.length > capChars || bytes > MAX_INDEX_BYTES) return item;
+  const old = cache.get(text);
+  if (old) {
+    cache.delete(text);
+    if ("bytes" in old) cachedBytes -= old.bytes;
+  } else cachedChars += text.length;
+  cache.set(text, item);
+  cachedBytes += bytes;
+  trim();
+  return item;
+}
+
 export function docFeatures(text: string): DocFeatures {
   const hit = cache.get(text);
-  if (hit) {
-    // LRU: re-insert at the tail (most-recently-used); eviction takes from the head.
-    cache.delete(text);
-    cache.set(text, hit);
-    return hit;
-  }
-  const f = build(text);
-  if (text.length > 0 && text.length <= capChars) {
-    while (cachedChars + text.length > capChars && cache.size > 0) {
-      const k = cache.keys().next().value as string;
-      cachedChars -= k.length;
-      cache.delete(k);
-    }
-    cache.set(text, f);
-    cachedChars += text.length;
-  }
-  return f;
+  return remember(text, hit && "tf" in hit ? hit : build(text));
+}
+
+// Check the whole corpus before replacing any cached TS entries. A clipped
+// emoji near the end must not force two index rebuilds on every search.
+export function canIndex(text: string): boolean {
+  const hit = cache.get(text);
+  return !!(hit && "handle" in hit) || !/[\ud800-\udfff]/u.test(text);
+}
+
+export function indexedDoc(text: string, api: NativeCore): IndexedDoc {
+  const hit = cache.get(text);
+  if (hit && "handle" in hit) return remember(text, hit);
+  const lower = text.toLowerCase();
+  return remember(text, api.indexText(lower, indexCjkTokens(lower)));
 }
 
 /** Drop all cached features (e.g. on session shutdown/switch). */
 export function clearDocFeatures(): void {
   cache.clear();
   cachedChars = 0;
+  cachedBytes = 0;
 }
 
 /**
  * Set the cache cap in source chars. Docs larger than the cap are never
- * cached. Pass a value ≥ the corpus size (or Infinity) to cache the whole
- * corpus — a single-session host then avoids re-tokenizing on every call.
+ * cached. Infinity removes only the character cap, not the payload cap.
  * Also used by tests to exercise eviction.
  */
 export function setDocCacheCap(chars: number): void {
   capChars = Math.max(1, chars);
-  while (cachedChars > capChars && cache.size > 0) {
-    const k = cache.keys().next().value as string;
-    cachedChars -= k.length;
-    cache.delete(k);
-  }
+  trim();
 }
 
 /** Cache occupancy — for diagnostics. */

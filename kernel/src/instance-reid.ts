@@ -81,6 +81,9 @@ export function remintCoveredLiveIds(
   messages: CoreMessage[],
   state: CompressionState,
 ): CoreMessage[] {
+  // A DSH seq (including seq#callId) can never collide with a content hash.
+  if (!state.lastPassIds || !state.blocks.length ||
+      !messages.some((m) => typeof m.id === "string" && m.id.startsWith("h_"))) return messages;
   const coveredBases = new Set<string>();
   for (const id of coveredMessageIds(state)) coveredBases.add(baseIdOf(id));
   const inactiveBases = new Set<string>();
@@ -94,7 +97,6 @@ export function remintCoveredLiveIds(
   // Pre-feature persisted state has no prior-pass snapshot: fall back to
   // renumber-nothing (0.0.95 semantics) for this one pass. The snapshot is
   // written below in processTurn, so the next pass discriminates correctly.
-  if (!state.lastPassIds) return messages;
   const prior = new Set(state.lastPassIds);
 
   const groups = new Map<string, number[]>();

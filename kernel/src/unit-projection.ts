@@ -945,6 +945,7 @@ export function buildProjectionShared(
   state: CompressionState,
   config: Config,
   countTokens: (text: string) => number = defaultCountTokens,
+  pass?: { covered: Set<string>; integrity: IntegrityPre },
 ): ProjectionShared {
   const liveCarrierIds = new Set<string>();
   for (const message of messages) {
@@ -965,8 +966,9 @@ export function buildProjectionShared(
       baseProtectedCallIds.add(msg.toolCallId);
     }
   }
-  const byId = buildIndexByMessageId(messages);
-  const covered = coveredMessageIds(state);
+  const byId = pass && "pairs" in pass.integrity ? pass.integrity.byId : buildIndexByMessageId(messages);
+  const covered = pass?.covered ?? coveredMessageIds(state);
+  let pairs: Map<string, [string, string]> | undefined;
   return {
     byId,
     liveCarrierIds,
@@ -974,10 +976,11 @@ export function buildProjectionShared(
     latestProtected,
     agedCompressCallIds,
     baseProtectedCallIds,
-    pairByCallId: buildPairMap(messages),
+    // Only a protected interior cut needs the pair map. Share it across cuts.
+    get pairByCallId() { return (pairs ??= buildPairMap(messages)); },
     toolPairExtremes: buildToolPairExtremes(messages),
     anchorMessage: lastUserAnchor(messages, covered, config),
-    integrityPre: buildIntegrityPre(messages),
+    integrityPre: pass?.integrity ?? buildIntegrityPre(messages),
     blockSpans: buildBlockIndexSpans(state, byId),
     // #8432: one classification per projection pass. Screen, report AND
     // apply all build it here from the same real covered set + production

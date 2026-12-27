@@ -1,5 +1,6 @@
-import { baseIdOf, coveredRangesOf, summaryMessageId } from "./prune.js";
+import { baseIdOf, coveredRangesOf, isSummaryMessageId, summaryMessageId } from "./prune.js";
 import type { CompressionBlock, CompressionState, CoreMessage } from "./types.js";
+import type { PairIntegrity } from "./turn-integrity.js";
 
 /** #4316 layer 3 / #9120: true when any visible message's ledgerSeq stamp
  * falls inside ANY of the block's exact coverage ranges. Blocks without
@@ -56,14 +57,25 @@ export function syncBlocks(
   messages: CoreMessage[],
   state: CompressionState,
 ): SyncResult {
-  const presentIds = new Set(messages.map((message) => message.id));
+  return syncAssignedBlocks(messages, {
+    ...state,
+    messageRefs: { byRaw: { ...state.messageRefs.byRaw }, byRef: { ...state.messageRefs.byRef } },
+  });
+}
+
+/** Internal pipeline entry: assignRefs just made a private copy of both maps. */
+export function syncAssignedBlocks(messages: CoreMessage[], state: CompressionState, pre?: PairIntegrity): SyncResult {
+  const presentIds = new Set<string>();
   const presentBases = new Set<string>();
   // Subid coverage only applies to messages that actually carry a string id.
   // Id-less host-shaped entries were silently digested by every release
   // before 0.0.90 (presentIds merely held undefined and no has() ever
   // matched); baseIdOf would throw on them and hard-crash processTurn (#421).
-  for (const message of messages) {
-    if (typeof message.id === "string") presentBases.add(baseIdOf(message.id));
+  const exact = pre && !pre.hasSubIds ? pre.byId : undefined;
+  if (!exact && state.blocks.length) for (const message of messages) {
+    if (typeof message.id !== "string") continue;
+    presentBases.add(baseIdOf(message.id));
+    if (isSummaryMessageId(message.id)) presentIds.add(message.id);
   }
   const deactivated: string[] = [];
   // 2026-12-04: a visible compress exchange ⇒ a fresh fold whose carriers are
@@ -80,10 +92,7 @@ export function syncBlocks(
       effectiveMessageIds: [...block.effectiveMessageIds],
       directBlockIds: [...block.directBlockIds],
     })),
-    messageRefs: {
-      byRaw: { ...state.messageRefs.byRaw },
-      byRef: { ...state.messageRefs.byRef },
-    },
+    messageRefs: state.messageRefs,
     // Snapshot is keyed by ref with primitive values — shallow copy suffices.
     tokenSnapshot: { ...(state.tokenSnapshot ?? {}) },
     nudge: { ...state.nudge, anchors: { ...state.nudge.anchors } },
@@ -148,12 +157,13 @@ export function syncBlocks(
   // Refs are additive (assignRefs never removes them from messageRefs), so
   // prune the snapshot by currently-present message refs — otherwise it grows
   // unboundedly as messages are compressed/deleted across a long session.
-  const liveRefs = new Set(
-    messages
-      .map((m) => result.messageRefs.byRaw[m.id])
-      .filter((r): r is string => typeof r === "string"),
-  );
-  if (Object.keys(result.tokenSnapshot).length !== liveRefs.size) {
+  const snapshotSize = Object.keys(result.tokenSnapshot).length;
+  const liveRefs = new Set<string>();
+  if (snapshotSize) for (const m of messages) {
+    const ref = result.messageRefs.byRaw[m.id];
+    if (typeof ref === "string") liveRefs.add(ref);
+  }
+  if (snapshotSize !== liveRefs.size) {
     const pruned: Record<string, number> = {};
     for (const [ref, n] of Object.entries(result.tokenSnapshot)) {
       if (liveRefs.has(ref)) pruned[ref] = n;
@@ -202,8 +212,8 @@ export function syncBlocks(
     // positions), and the positional claim survives the id churn that the
     // id-membership check above just missed.
     const stillPresent =
-      block.effectiveMessageIds.some((id) => presentBases.has(baseIdOf(id))) ||
-      presentIds.has(summaryMessageId(block.blockId)) ||
+      block.effectiveMessageIds.some((id) => (exact ?? presentBases).has(baseIdOf(id))) ||
+      (exact ?? presentIds).has(summaryMessageId(block.blockId)) ||
       blockSeqPresent(block, messages);
     // 2026-12-04: while a compress exchange is visible (freshFold) the server
     // strips that turn's carriers, so a freshly-folded block's presence signals
