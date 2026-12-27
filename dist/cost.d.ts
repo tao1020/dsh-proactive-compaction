@@ -47,6 +47,23 @@ export interface SessionCostStats {
     summaries: EstimatedTokens;
     repeatReads: EstimatedTokens;
 }
+/** Read one provider report for status and the dashboard. A partial input
+ * reading can still be plotted, but cannot establish a complete call total. */
+export declare function readTokenUsage(value: unknown): {
+    input: number | null;
+    output: number | null;
+    cacheRead: number | null;
+    cacheWrite: number | null;
+    total: null;
+    derived: boolean;
+} | {
+    input: number;
+    output: number;
+    cacheRead: number | null;
+    cacheWrite: number | null;
+    total: number;
+    derived: boolean;
+};
 /** Aggregate provider usage, nudge echoes, summaries and post-compaction repeat reads. */
 export declare function sessionCostStats(events: readonly SessionEvent[]): SessionCostStats;
 /** Render the two status lines (actual provider usage + estimated overhead). */

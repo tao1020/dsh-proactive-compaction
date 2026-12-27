@@ -12589,6 +12589,20 @@ import { createHash as createHash2 } from "crypto";
 function nonNegativeInt(value) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : null;
 }
+function readTokenUsage(value) {
+  const record = value && typeof value === "object" ? value : {};
+  const input = nonNegativeInt(record.inputTokens);
+  const output = nonNegativeInt(record.outputTokens);
+  const cacheRead = nonNegativeInt(record.cacheReadTokens);
+  const cacheWrite = nonNegativeInt(record.cacheWriteTokens);
+  if (input === null || output === null) {
+    return { input, output, cacheRead, cacheWrite, total: null, derived: false };
+  }
+  const total = nonNegativeInt(record.totalTokens);
+  const reported = input + output + (cacheRead ?? 0) + (cacheWrite ?? 0);
+  const authoritative = total !== null && total >= output + (cacheRead ?? 0);
+  return { input, output, cacheRead, cacheWrite, total: authoritative ? total : reported, derived: !authoritative };
+}
 function eventSeq(event, fallback) {
   return typeof event.seq === "number" && Number.isFinite(event.seq) ? event.seq : fallback;
 }
@@ -12668,28 +12682,18 @@ function sessionCostStats(events) {
   for (const event of events) {
     if (event.type === "assistant/message") {
       assistantCalls += 1;
-      const usage = event.data.usage;
-      if (usage === void 0 || usage === null || typeof usage !== "object") continue;
-      const record = usage;
-      const input = nonNegativeInt(record.inputTokens);
-      const output = nonNegativeInt(record.outputTokens);
-      if (input === null || output === null) continue;
+      const { input, output, cacheRead, cacheWrite, total, derived } = readTokenUsage(event.data?.usage);
+      if (total === null) continue;
       calls += 1;
       uncachedInputTokens += input;
       outputTokens += output;
-      const cacheRead = nonNegativeInt(record.cacheReadTokens);
-      const cacheWrite = nonNegativeInt(record.cacheWriteTokens);
-      const total = nonNegativeInt(record.totalTokens);
-      const reported = input + output + (cacheRead ?? 0) + (cacheWrite ?? 0);
-      const authoritative = total !== null && total >= output + (cacheRead ?? 0);
-      const used = authoritative ? total : reported;
-      totalTokens += used;
-      if (!authoritative) derivedCalls++;
+      totalTokens += total;
+      if (derived) derivedCalls++;
       cacheWriteTokens += cacheWrite ?? 0;
       if (cacheRead !== null) {
         cacheCalls += 1;
         cacheReadTokens += cacheRead;
-        cacheMissTokens += used - output - cacheRead;
+        cacheMissTokens += total - output - cacheRead;
       }
       continue;
     }
@@ -13120,9 +13124,26 @@ function summaryTextOf(summary) {
   }
   return text;
 }
+function emptyUsage() {
+  return { requests: 0, missingRequests: 0, input: 0, cacheRead: null, cacheWrite: null, output: 0, total: 0 };
+}
+function addUsage(group, report) {
+  const usage = readTokenUsage(report);
+  if (usage.total === null) {
+    group.missingRequests++;
+  } else {
+    group.requests++;
+    group.input += usage.input;
+    group.output += usage.output;
+    group.total += usage.total;
+    if (usage.cacheRead !== null) group.cacheRead = (group.cacheRead ?? 0) + usage.cacheRead;
+    if (usage.cacheWrite !== null) group.cacheWrite = (group.cacheWrite ?? 0) + usage.cacheWrite;
+  }
+  return usage;
+}
 function readNativePolicy(policy) {
-  const { thresholdRatio, headroomTokens, retainTail, retainTokens, retainRatio, summarizationProvider, minSummaryTokens } = policy;
-  return { thresholdRatio, headroomTokens, retainTail, retainTokens, retainRatio, summarizationProvider, minSummaryTokens };
+  const { thresholdRatio, headroomTokens, retainTail, retainTokens, retainRatio, summarizationProvider, maxTokens, minSummaryTokens } = policy;
+  return { thresholdRatio, headroomTokens, retainTail, retainTokens, retainRatio, summarizationProvider, maxTokens, minSummaryTokens };
 }
 function nativeConfigFor(agent, env) {
   if (!agent) return void 0;
@@ -13147,6 +13168,8 @@ function limitsFor(route, config) {
   const window = route.contextWindow;
   const modelWindow = typeof window === "number" && Number.isSafeInteger(window) && window > 0 ? window : null;
   const unavailable = { modelWindow, nativeThreshold: null, nativeStatus: "unknown" };
+  if (typeof route.provider === "string" && route.provider) unavailable.provider = route.provider;
+  if (typeof route.model === "string" && route.model) unavailable.model = route.model;
   if (config?.auto === false) return { ...unavailable, nativeStatus: "disabled" };
   if (modelWindow === null) return unavailable;
   const policies = config?.modelPolicies ?? [];
@@ -13162,9 +13185,22 @@ function limitsFor(route, config) {
   const minSummary = override?.minSummaryTokens ?? config?.minSummaryTokens;
   if ((override?.summarizationProvider ?? config?.summarizationProvider) === "" && minSummary !== void 0) {
     const room = modelWindow - nativeThreshold;
-    if (minSummary > Math.floor(room - Math.min(32768, room / 4))) return unavailable;
+    const maxTokens = override?.maxTokens ?? config?.maxTokens ?? Infinity;
+    if (minSummary > Math.min(maxTokens, Math.floor(room - Math.min(32768, room / 4)))) return unavailable;
   }
-  return { modelWindow, nativeThreshold, nativeStatus: config ? "current" : "estimated" };
+  return { ...unavailable, nativeThreshold, nativeStatus: config ? "current" : "estimated" };
+}
+function currentLimits(recorded, config, agent, win) {
+  if (!agent || recorded.modelWindow !== null) return recorded;
+  try {
+    const route = recorded.provider || recorded.model ? recorded : routeFor(agent);
+    const matches = win?.provider === route.provider && win?.model === route.model;
+    if (win?.provider && win.model && !matches) return recorded;
+    const contextWindow = matches && (win?.source === "auto" || win?.source === "projection") ? win.rawLimit : projectedContextWindow(agent) ?? void 0;
+    return limitsFor({ ...route, contextWindow }, config);
+  } catch {
+    return recorded;
+  }
 }
 var NATIVE_PREAMBLE = "This is an automatically generated checkpoint condensing an earlier span of the conversation to free up context.";
 function compactionSource(events, index, summary) {
@@ -13172,7 +13208,7 @@ function compactionSource(events, index, summary) {
   if (!data) return "unknown";
   const ledger = acpLedgerEvidence(data);
   if (ledger) {
-    if (ledger.topic === "context-overflow recovery" && isEngineWrittenSummary(summary)) return "acp-overflow";
+    if ((ledger.topic ?? data.topic) === "context-overflow recovery" && isEngineWrittenSummary(summary)) return "acp-overflow";
     if (ledger.kernelBlockId) return "acp-tool";
     const start = events[index - 1];
     const command = events[index - 2];
@@ -13186,25 +13222,51 @@ function compactionSource(events, index, summary) {
   const source = checkpoint.data.source;
   return data.sourceCommandId || source?.sourceCommandId ? "dsh-command" : "dsh";
 }
+function replacementPrice(data, next, summary) {
+  const op = next?.surfaceOp;
+  if (next?.type === "user/message" && next.data && isCheckpointNode(next)) {
+    if (!data.compactionId || checkpointCompactionIdOf(next) !== data.compactionId || !op || op === "append" || op.op !== "replace" || data.shadowedRange && (op.startSeq !== data.shadowedRange.start || op.endSeq !== data.shadowedRange.end) || !Array.isArray(next.data.content) || !next.data.content.length) return null;
+    try {
+      const tokens = hostPriceEvent(next);
+      return Number.isSafeInteger(tokens) && tokens > 0 ? { tokens, estimated: false } : null;
+    } catch {
+      return null;
+    }
+  }
+  if (data.shadowedRange || op && op !== "append" || !summary) return null;
+  return { tokens: defaultCountTokens(summary), estimated: true };
+}
 function buildSessionTimeline(events, config) {
   const allPoints = [];
+  const usageTotals = { main: emptyUsage(), summary: emptyUsage() };
   const history = [];
   const marks = /* @__PURE__ */ new Map();
+  const pending = /* @__PURE__ */ new Map();
   let limits = limitsFor({}, config);
-  let totalSavedTokens = 0;
+  const contextSavings = { netTokens: 0, missing: 0, estimated: 0 };
   for (const [index, event] of events.entries()) {
-    if (event.type === "request/context") {
+    if (event.type === "tool/call" && event.data?.name === "compress") {
+      const id = event.data.callId;
+      if (typeof id === "string" && id) pending.set(id, pending.has(id) ? null : { seq: event.seq, rows: [] });
+    } else if (event.type === "tool/result" && pending.size && event.data) {
+      const id = toolCallIdOfResultEvent(event);
+      if (!id) continue;
+      const call = pending.get(id);
+      if (call) for (const row of call.rows) row.operationSeq = call.seq;
+      pending.delete(id);
+    } else if (event.type === "step/end" || event.type === "turn/end" || event.type === "step/start" || event.type === "turn/start") {
+      pending.clear();
+    } else if (event.type === "request/context") {
       limits = limitsFor(event.data ?? {}, config);
     } else if (event.type === "assistant/message") {
-      const usage = event.data?.usage;
-      if (usage === void 0 || usage === null || typeof usage !== "object") continue;
-      const input = positiveInt(usage.inputTokens);
-      const cacheRead = positiveInt(usage.cacheReadTokens);
-      const cacheWrite = positiveInt(usage.cacheWriteTokens);
-      const output = positiveInt(usage.outputTokens);
+      const usage = addUsage(usageTotals.main, event.data?.usage);
+      const input = usage.input ?? 0;
+      const cacheRead = usage.cacheRead ?? 0;
+      const cacheWrite = usage.cacheWrite ?? 0;
+      const output = usage.output ?? 0;
       const tokens = input + cacheRead + cacheWrite;
       if (tokens <= 0) continue;
-      const hasCacheData = typeof usage.cacheReadTokens === "number" || typeof usage.cacheWriteTokens === "number";
+      const hasCacheData = usage.cacheRead !== null || usage.cacheWrite !== null;
       const hitPct = hasCacheData && tokens > 0 ? cacheRead / tokens * 100 : null;
       allPoints.push({
         ...limits,
@@ -13212,21 +13274,42 @@ function buildSessionTimeline(events, config) {
         time: typeof event.time === "number" ? event.time : 0,
         tokens,
         input,
+        ...usage.input === null ? { inputMissing: true } : {},
         cacheRead,
         cacheWrite,
         output,
         hitPct
       });
     } else if (event.type === "compaction/summary") {
+      if (event.data?.llmStreamCall === true) addUsage(usageTotals.summary, event.data.usage);
       const data = event.data;
       const shadowed = positiveInt(data?.shadowedTokenCount);
       const summary = summaryTextOf(data?.summary);
-      const summaryTokens = positiveInt(defaultCountTokens(summary));
-      totalSavedTokens += shadowed - summaryTokens;
+      const price = shadowed > 0 && Number.isSafeInteger(event.data?.shadowedTokenCount) ? replacementPrice(event.data, events[index + 1], summary) : null;
+      const savedTokens = price === null ? null : shadowed - price.tokens;
+      if (savedTokens === null) contextSavings.missing++;
+      else {
+        contextSavings.netTokens += savedTokens;
+        if (price?.estimated) contextSavings.estimated++;
+      }
       const afterRequest = allPoints.length;
       const source = compactionSource(events, index, summary);
       const time = typeof event.time === "number" ? event.time : 0;
-      history.push({ seq: event.seq, time, source, afterRequest, beforeTokens: allPoints.at(-1)?.tokens ?? null, afterTokens: null });
+      const row = {
+        seq: event.seq,
+        time,
+        source,
+        afterRequest,
+        beforeTokens: allPoints.at(-1)?.tokens ?? null,
+        afterTokens: null,
+        savedTokens
+      };
+      if (source === "acp-tool" && pending.size === 1) {
+        pending.values().next().value?.rows.push(row);
+      } else if (source === "acp-command" || source === "acp-overflow" || source === "dsh" || source === "dsh-command") {
+        row.operationSeq = event.seq;
+      }
+      history.push(row);
       const family = source.startsWith("acp") ? "acp" : source.startsWith("dsh") ? "dsh" : "unknown";
       const key = `${afterRequest}:${family}`;
       const mark = marks.get(key);
@@ -13255,8 +13338,10 @@ function buildSessionTimeline(events, config) {
     limits,
     totalPoints,
     peakTokens,
-    totalSavedTokens: Math.max(0, totalSavedTokens),
-    foldCount: history.length
+    contextSavings,
+    totalSavedTokens: Math.max(0, contextSavings.netTokens),
+    foldCount: history.length,
+    usageTotals
   };
 }
 function latestTitle(events) {
@@ -13330,6 +13415,17 @@ function hostService(ctx, name) {
     return void 0;
   }
 }
+async function storedHistory(ctx, id) {
+  if (!/^[\w-][\w.-]{0,159}$/.test(id)) return void 0;
+  const service = hostService(ctx, "sessionData");
+  try {
+    const data = await service?.open(id, { mode: "read" });
+    if (!data || String(data.header.id) !== id) return void 0;
+    return { id: data.header.id, header: data.header, events: await data.readEvents() };
+  } catch {
+    return void 0;
+  }
+}
 async function collectDashboardSnapshot(ctx, env, requestedSessionId) {
   const sessionsService = hostService(ctx, "sessions");
   const agentsService = hostService(ctx, "agents");
@@ -13348,21 +13444,23 @@ async function collectDashboardSnapshot(ctx, env, requestedSessionId) {
   const withSummary = live.map(summaryOf).sort((a, b) => b.summary.updatedAt - a.summary.updatedAt);
   const sessions = withSummary.slice(0, MAX_SESSIONS).map((entry) => entry.summary);
   const target = requestedSessionId ?? withSummary[0]?.summary.id;
-  let selected = live.find((session) => String(session.id) === target);
-  if (!selected && requestedSessionId !== void 0) {
+  let liveSession = live.find((session) => String(session.id) === target);
+  if (!liveSession && requestedSessionId !== void 0) {
     try {
-      selected = sessionsService?.get?.(requestedSessionId);
+      liveSession = sessionsService?.get?.(requestedSessionId);
     } catch {
-      selected = void 0;
+      liveSession = void 0;
     }
   }
+  const stored = !liveSession && requestedSessionId !== void 0 ? await storedHistory(ctx, requestedSessionId) : void 0;
+  const selected = liveSession ?? stored;
   if (!selected || String(selected.id) !== target) {
     return { generatedAt: Date.now(), sessions, selectedId: null, session: null };
   }
   const selectedSummary = withSummary.find((entry) => entry.summary.id === String(selected.id));
-  const events = selectedSummary?.events ?? selected.snapshotEvents();
+  const events = selectedSummary?.events ?? stored?.events ?? liveSession?.snapshotEvents() ?? [];
   const title = titleOf(selected, events);
-  const agent = agents.find((candidate) => {
+  const agent = liveSession && agents.find((candidate) => {
     try {
       return String(candidate.id) === String(selected.id) || String(candidate.session?.id) === String(selected.id);
     } catch {
@@ -13373,34 +13471,36 @@ async function collectDashboardSnapshot(ctx, env, requestedSessionId) {
   const timeline = buildSessionTimeline(events, nativeConfig);
   const latestHitPct = timeline.points.at(-1)?.hitPct ?? null;
   const avgHitPct = averageHitPct(timeline.points);
-  let state = env.store.stateFor(selected);
+  const state = liveSession && env.store.stateFor(liveSession);
   let pressure = null;
   let breakdown = null;
-  let blocks = viewBlocks(state.blocks);
-  if (agent !== void 0) {
+  let blocks = state ? viewBlocks(state.blocks) : [];
+  if (agent && liveSession && state) {
     try {
-      const surface = surfaceEventsOf(selected);
+      const surface = surfaceEventsOf(liveSession);
       const toolNames = buildToolCallIndex(surface);
-      const coreMessages = allLogMessages(selected);
+      const coreMessages = allLogMessages(liveSession);
       const surfaceMessages = surfaceCoreMessages(surface, toolNames);
       const tokenCount = resolveTokenCount(agent, surfaceMessages);
       const window = await resolveEffectiveWindow(env, agent);
       const config = kernelConfigFor({ ...env, modelContextLimit: window.limit });
       const turn = env.kernel.processTurn({ messages: coreMessages, state, config, tokenCount });
-      state = turn.state;
-      blocks = viewBlocks(state.blocks);
-      const raw = turn.nudge?.contextBreakdown;
-      if (raw !== void 0) {
-        breakdown = {
-          system: positiveInt(raw.system),
-          tool: positiveInt(raw.tool),
-          text: positiveInt(raw.text),
-          code: positiveInt(raw.code),
-          summaries: positiveInt(raw.summaries),
-          total: positiveInt(raw.total),
-          growth: Math.round(Number.isFinite(raw.growth) ? raw.growth : 0)
-        };
-      }
+      blocks = viewBlocks(turn.state.blocks);
+      const checkpoints = surface.filter(isCheckpointNode);
+      const checkpointIds = new Set(checkpoints.map((event) => String(event.seq)));
+      const summaries = checkpoints.reduce((sum, event) => sum + defaultCountTokens(extractEventText(event)), 0);
+      const growth = turn.nudge?.contextBreakdown?.growth ?? 0;
+      const raw = computeSurfaceBreakdown(
+        { ...turn.state, blocks: [] },
+        surfaceMessages.filter((message) => !checkpointIds.has(message.id)),
+        tokenCount,
+        Math.round(Number.isFinite(growth) ? growth : 0)
+      );
+      breakdown = {
+        ...raw,
+        summaries,
+        total: raw.system + raw.tool + raw.text + raw.code + summaries
+      };
       pressure = {
         tokens: tokenCount,
         usagePct: window.limit > 0 ? tokenCount / window.limit * 100 : null,
@@ -13424,8 +13524,25 @@ async function collectDashboardSnapshot(ctx, env, requestedSessionId) {
       pressure = null;
     }
   }
-  const win = pressure?.window;
-  const limits = timeline.limits.modelWindow === null && (win?.source === "auto" || win?.source === "projection") ? limitsFor({ contextWindow: win.rawLimit, provider: win.provider ?? void 0, model: win.model ?? void 0 }, nativeConfig) : timeline.limits;
+  const limits = currentLimits(timeline.limits, nativeConfig, agent, pressure?.window);
+  let manualGuides;
+  if (!pressure) {
+    try {
+      const limit = env.explicitModelContextLimit;
+      if (limit !== void 0 && limit > 0) {
+        const { nudge } = kernelConfigFor({ ...env, modelContextLimit: limit });
+        manualGuides = {
+          window: { limit, source: "explicit" },
+          thresholds: {
+            minPct: nudge.minContextLimitPct,
+            maxPct: nudge.maxContextLimitPct,
+            emergencyPct: nudge.emergencyThresholdPct
+          }
+        };
+      }
+    } catch {
+    }
+  }
   const sessionView = {
     id: String(selected.id),
     title,
@@ -13433,6 +13550,7 @@ async function collectDashboardSnapshot(ctx, env, requestedSessionId) {
     available: agent !== void 0 && pressure !== null,
     reason: agent === void 0 ? "no-live-agent" : pressure === null ? "status-unavailable" : null,
     pressure,
+    ...manualGuides ? { manualGuides } : {},
     breakdown,
     blocks,
     stats: {
@@ -13442,8 +13560,10 @@ async function collectDashboardSnapshot(ctx, env, requestedSessionId) {
       avgHitPct,
       peakTokens: timeline.peakTokens,
       totalPoints: timeline.totalPoints,
+      contextSavings: timeline.contextSavings,
       totalSavedTokens: timeline.totalSavedTokens,
-      foldCount: timeline.foldCount
+      foldCount: timeline.foldCount,
+      usageTotals: timeline.usageTotals
     },
     timeline: timeline.points,
     compactions: timeline.compactions,
@@ -13734,6 +13854,9 @@ var AcpCompactionEngine = class extends CompactionEngine {
       // fields are readonly properties; getters satisfy them.)
       get modelContextLimit() {
         return engine.readSettingsSource().modelContextLimit ?? DEFAULT_CONTEXT_WINDOW;
+      },
+      get explicitModelContextLimit() {
+        return engine.readSettingsSource().modelContextLimit;
       },
       get nudgeMinContextLimitPct() {
         return engine.readSettingsSource().nudgeMinContextLimitPct;

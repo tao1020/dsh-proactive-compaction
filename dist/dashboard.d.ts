@@ -20,6 +20,8 @@ import type { SessionEvent } from '@deepseek-ai/dsh-session';
 import { type ToolEnvironment } from './tools.ts';
 export declare const DASHBOARD_RPC_PATH = "/dsh-proactive-compaction";
 interface DashboardLimits {
+    provider?: string;
+    model?: string;
     modelWindow: number | null;
     nativeThreshold: number | null;
     nativeStatus: 'current' | 'estimated' | 'disabled' | 'unknown';
@@ -30,6 +32,8 @@ export interface DashboardTimelinePoint extends DashboardLimits {
     /** Request input tokens (uncached + cacheRead + cacheWrite). */
     tokens: number;
     input: number;
+    /** A cache-only measurement is useful for the chart, but cannot be priced. */
+    inputMissing?: true;
     cacheRead: number;
     cacheWrite: number;
     output: number;
@@ -39,12 +43,16 @@ export interface DashboardTimelinePoint extends DashboardLimits {
 type CompactionSource = 'acp' | 'acp-tool' | 'acp-command' | 'acp-overflow' | 'dsh' | 'dsh-command' | 'unknown';
 interface DashboardCompaction {
     seq: number;
+    /** Shared by all summaries in a proven operation. Omitted for ambiguous histories. */
+    operationSeq?: number;
     time: number;
     source: CompactionSource;
     /** Count of metered requests before this summary, not a tool call count. */
     afterRequest: number;
     beforeTokens: number | null;
     afterTokens: number | null;
+    /** Estimate for this summary only. Never derive it from adjacent requests. */
+    savedTokens: number | null;
 }
 export interface DashboardCompactionMark {
     seq: number;
@@ -55,6 +63,25 @@ export interface DashboardCompactionMark {
     source: 'acp' | 'dsh' | 'unknown';
     count: number;
 }
+interface DashboardContextSavings {
+    /** Signed change in context size due to summary replacements, not billed usage. */
+    netTokens: number;
+    /** Summaries without a usable original price or a reliable replacement. */
+    missing: number;
+    /** Legacy entries priced from summary text alone. */
+    estimated: number;
+}
+interface DashboardUsage {
+    /** Calls with both input and output counters. */
+    requests: number;
+    missingRequests: number;
+    /** Uncached input only. A cache bucket stays null until reported. */
+    input: number;
+    cacheRead: number | null;
+    cacheWrite: number | null;
+    output: number;
+    total: number;
+}
 export interface DashboardTimeline {
     points: DashboardTimelinePoint[];
     compactions: DashboardCompactionMark[];
@@ -63,9 +90,14 @@ export interface DashboardTimeline {
     /** Number of usage points before slicing (the chart shows the latest slice). */
     totalPoints: number;
     peakTokens: number;
-    /** Cumulative net tokens saved across all compaction/summary events. */
+    contextSavings: DashboardContextSavings;
+    /** Non-negative legacy display value. Use contextSavings to distinguish growth from missing data. */
     totalSavedTokens: number;
     foldCount: number;
+    usageTotals: {
+        main: DashboardUsage;
+        summary: DashboardUsage;
+    };
 }
 export interface DashboardSessionSummary {
     id: string;
@@ -99,6 +131,7 @@ export interface DashboardBreakdown {
     text: number;
     code: number;
     summaries: number;
+    /** Estimated visible text only. DSH's projected request size is in pressure.tokens. */
     total: number;
     growth: number;
 }
@@ -106,7 +139,7 @@ export interface DashboardSession {
     id: string;
     title: string;
     cwd: string | null;
-    /** False when the session has no live Agent handle (history/blocks only). */
+    /** False when the session has no live Agent handle or pressure is unavailable. */
     available: boolean;
     reason: string | null;
     pressure: {
@@ -120,6 +153,14 @@ export interface DashboardSession {
         };
         nudgeActive: boolean | null;
     } | null;
+    /** Only an explicit budget can be shown without resolving a live model's output reservation. */
+    manualGuides?: {
+        window: {
+            limit: number;
+            source: 'explicit';
+        };
+        thresholds: NonNullable<DashboardSession['pressure']>['thresholds'];
+    };
     breakdown: DashboardBreakdown | null;
     blocks: DashboardBlock[];
     stats: {
@@ -129,8 +170,10 @@ export interface DashboardSession {
         avgHitPct: number | null;
         peakTokens: number;
         totalPoints: number;
+        contextSavings: DashboardContextSavings;
         totalSavedTokens: number;
         foldCount: number;
+        usageTotals: DashboardTimeline['usageTotals'];
     };
     timeline: DashboardTimelinePoint[];
     compactions: DashboardCompactionMark[];
@@ -155,6 +198,7 @@ interface NativePolicy {
     retainTokens?: number;
     retainRatio?: number;
     summarizationProvider?: string;
+    maxTokens?: number;
     minSummaryTokens?: number;
 }
 interface NativeConfig extends NativePolicy {
