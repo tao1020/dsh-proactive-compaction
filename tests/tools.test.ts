@@ -5,10 +5,10 @@ import { createCore, indexToRef, type CompressionCore } from 'acp-kernel'
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { Session } from './session.ts'
-import { createAssistantMessage } from '@deepseek-ai/dsh-llm'
+import { createAssistantMessage, createToolResultMessage, ToolCallId, type ToolCallBlock } from '@deepseek-ai/dsh-llm'
 import { AcpStateStore } from '../src/state.ts'
 import { edgeRefForSeq, makeTools, mnRefIndex, normalizeBlockBoundaryPair, type ToolEnvironment } from '../src/tools.ts'
-import { blockRegistry, rebuildBlockLedger, sliceDecompressPage, DEFAULT_DECOMPRESS_PAGE, DEFAULT_DECOMPRESS_PAGE_CHARS } from '../src/region.ts'
+import { blockRegistry, rebuildBlockLedger, runCompactionTransaction, stripOrphanedSurfaceToolMessages, sliceDecompressPage, DEFAULT_DECOMPRESS_PAGE, DEFAULT_DECOMPRESS_PAGE_CHARS } from '../src/region.ts'
 import { rangeTable } from '../src/nudge.ts'
 import { SUMMARY_FRAME_PREFIX } from '../src/messages.ts'
 import { appendTurn, appendToolResult, appendEmptyToolResult, appendToolCall, appendMultiToolCall, appendUser, appendAssistant, buildTextSession, buildShortTextSession, longText, wholeSurfaceRangeView } from './helpers.ts'
@@ -236,6 +236,73 @@ test('M3: acp_status drilldown passes scope/view/tool/sort/limit to the kernel r
   // Compressed drilldown with zero blocks renders a zero-block header.
   const compressed = await status.execute({ scope: 'compressed' }, fakeExec(session))
   assert.match((compressed as { text: string }).text, /COMPRESSED — 0 blocks/, 'zero-block compressed drilldown renders without crashing')
+})
+
+// DSH publishes the assistant message before executing tools. Calling execute()
+// on a finished conversation misses the interval when every result is pending.
+function startToolStep(session: Session, name: 'acp_status' | 'compress', args: object, parallel = false) {
+  const step = { turn: 1, step: 17 }
+  const calls: ToolCallBlock[] = [
+    { type: 'tool-call', id: ToolCallId('call-acp'), name, arguments: JSON.stringify(args) },
+  ]
+  if (parallel) calls.push({ type: 'tool-call', id: ToolCallId('other'), name: 'bash', arguments: '{"command":"pwd"}' })
+  session.append('step/start', step)
+  const assistant = session.append('assistant/message', {
+    ...step,
+    stream: [],
+    message: createAssistantMessage({
+      source: { provider: 'test-provider', model: 'test-model' },
+      content: [{ type: 'text', text: 'I will check the current state.' }, ...calls],
+    }),
+  }, { surfaceOp: 'append' })
+  for (const call of calls) {
+    session.append('tool/call', { ...step, callId: call.id, name: call.name, arguments: call.arguments })
+  }
+  return { callSeq: assistant.seq, calls, step }
+}
+
+for (const parallel of [false, true]) {
+  test(`M3: acp_status reads ranges without pruning its in-flight step (parallel=${parallel})`, async () => {
+    const session = buildTextSession(12)
+    const status = toolOf({ ...makeEnv(), acpStatusCompressibleOnly: true }, 'acp_status')
+    const args = parallel ? { scope: 'uncompressed' } : { scope: 'uncompressed', view: 'ranges' }
+    const { callSeq, calls, step } = startToolStep(session, 'acp_status', args, parallel)
+    const before = session.snapshotEvents().length
+    const result = await status.execute(args, fakeExec(session, { name: 'acp_status' }))
+    const text = (result as { text: string }).text
+    assert.match(text, /UNCOMPRESSED — compressible ranges only/)
+    assert.equal(session.snapshotEvents().length, before, 'status must never write to the log')
+
+    const visible = [callSeq]
+    for (const call of calls) {
+      const output = call.name === 'acp_status' ? text : '/work'
+      const entry = session.append('tool/result', {
+        ...step,
+        message: createToolResultMessage({ callId: call.id, content: [{ type: 'text', text: output }], isError: false }),
+      }, { surfaceOp: 'append' })
+      visible.push(entry.seq)
+    }
+    assert.equal(stripOrphanedSurfaceToolMessages(session), 0, 'next pre-step keeps all results')
+    assert.deepEqual(session.surface.nodes.slice(-visible.length), visible)
+  })
+}
+
+test('M3: splitting a range around a checkpoint preserves the in-flight compress call', async () => {
+  const session = Session.create('split-in-flight')
+  appendTurn(session, 1)
+  appendUser(session, longText('request', 1))
+  for (let i = 2; i <= 16; i++) appendAssistant(session, longText('message', i).repeat(2), 1, i)
+  const summary = 'Authentication uses short-lived JWTs with refresh tokens stored in Redis for 30 days.'
+  runCompactionTransaction(session, {
+    start: 4, end: 6, shadowedSeqs: [4, 5, 6], kernelBlockId: 'b1',
+    summary: [{ type: 'text', text: summary }], shadowedTokenCount: 6000,
+    provider: 'test-provider', model: 'test-model',
+  })
+  const args = { content: [{ startSeq: 2, endSeq: 9, summary }] }
+  const { callSeq } = startToolStep(session, 'compress', args)
+  const result = await toolOf(makeEnv(), 'compress').execute(args, fakeExec(session))
+  assert.match((result as { text: string }).text, /Compressed 2 block/)
+  assert.ok(session.surface.nodes.includes(callSeq), 'only hide compress after its result lands')
 })
 
 test('M3: acp_status drilldown labels kernel refs (mN) and notes they are compress-acceptable', async () => {
