@@ -1647,8 +1647,26 @@ function sourceLabelOf(counts: ReadonlyMap<string, number>): string | undefined 
     .join(',')
 }
 
+interface SeqRangeOptions {
+  preserveRecent?: number
+  mediaPriceOf?: MediaPriceOf
+  activeCode?: ReadonlySet<number>
+}
+
+/** Between requests, repair orphaned tool messages before checking pair balance. */
+export function buildCompressibleSeqRanges(
+  session: Session,
+  kernelView: KernelRangeView,
+  opts: SeqRangeOptions = {},
+): SeqCompressibleRange[] {
+  stripOrphanedSurfaceToolMessages(session)
+  return readCompressibleSeqRanges(session, kernelView, opts)
+}
+
 /**
- * Compressible spans in the DSH seq dialect, for the nudge range table.
+ * Read the current ranges without changing the session. During tool execution
+ * the host has already published the assistant message but may have published
+ * none of its results. Orphan cleanup here would hide that entire step.
  *
  * The GEOMETRY — which messages group into one compressible span — comes from
  * the kernel's own ranges (design decision 7: the kernel owns the algorithm).
@@ -1676,15 +1694,11 @@ function sourceLabelOf(counts: ReadonlyMap<string, number>): string | undefined 
  * right seq, no span crosses the shadowed hole, and the compressed span is
  * excluded. Rules 3 and 11 are updated with it.
  */
-export function buildCompressibleSeqRanges(
+export function readCompressibleSeqRanges(
   session: Session,
   kernelView: KernelRangeView,
-  opts: { preserveRecent?: number; mediaPriceOf?: MediaPriceOf; activeCode?: ReadonlySet<number> } = {},
+  opts: SeqRangeOptions = {},
 ): SeqCompressibleRange[] {
-  // Orphan tool messages corrupt the pairing balance cache and fragment every
-  // large span. Prune them before mapping so the table reflects the surface
-  // that will actually be compressed (issue #18).
-  stripOrphanedSurfaceToolMessages(session)
   const nodes = session.surface.nodes
   const indexOfSeq = new Map<number, number>()
   for (let index = 0; index < nodes.length; index += 1) indexOfSeq.set(nodes[index]!, index)

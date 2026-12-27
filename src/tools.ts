@@ -27,7 +27,7 @@ import {
   compactionIdsOfKernelBlocks,
   expandShadowedSeqs,
   guardedSurfaceSeqsOf,
-  buildCompressibleSeqRanges,
+  readCompressibleSeqRanges,
   isExactSurfaceSpan,
   rebuildBlockLedger,
   resolveSurfaceRange,
@@ -581,8 +581,8 @@ export function liveCarrierRejectionNote(
 
 /**
  * The kernel's own compressible geometry as surface-seq spans, or `undefined`
- * when the turn carries no nudge decision. Used only to keep rejection advice
- * honest (never to drive a compression itself).
+ * when the turn carries no nudge decision. Splitting around a checkpoint must
+ * reuse the surface that handleCompress already cleaned with in-flight IDs.
  */
 function compressibleSeqSpans(
   session: Session,
@@ -593,7 +593,7 @@ function compressibleSeqSpans(
 ): { start: number; end: number }[] | undefined {
   const ranges = turn.nudge?.compressibleRanges
   if (ranges === undefined) return undefined
-  const seqs = buildCompressibleSeqRanges(session, {
+  const seqs = readCompressibleSeqRanges(session, {
     ranges,
     refs: turn.state.messageRefs,
   })
@@ -1507,7 +1507,7 @@ async function handleStatus(env: ToolEnvironment, rawArgs: StatusArgs, exec: Too
   ].join('\n')
   const lines = [protectFlags ? `${report}${flagLegend}` : report]
 
-  // #acp-status-range (方案1, opt-in): replace the full visible-message range
+  // #acp-status-range (方案1, default): replace the full visible-message range
   // listing with the SAME compressible-only geometry the nudge table uses, so
   // every row is directly foldable and protected/guarded rows never appear.
   // Deliberately limited to the ranges drilldown — overview stays a full
@@ -1522,7 +1522,7 @@ async function handleStatus(env: ToolEnvironment, rawArgs: StatusArgs, exec: Too
       ranges: turn.nudge.compressibleRanges ?? [],
       refs: turn.state.messageRefs,
     }
-    const ranges = buildCompressibleSeqRanges(session, kernelView)
+    const ranges = readCompressibleSeqRanges(session, kernelView)
     const rowLines = ranges.length === 0
       ? ['  (no compressible ranges on the current surface)']
       : ranges.map((r) => {

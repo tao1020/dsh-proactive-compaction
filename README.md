@@ -53,7 +53,7 @@ dsh plugin --profile web add github:tao1020/dsh-proactive-compaction#v0.11.0
 | `compress` | 用模型写的摘要替换一段 seq 范围，边界自动对齐到 tool-call/result 配对点；对某个块的摘要再压一次会得到更短的摘要（tier 2 / tier 3） |
 | `decompress` | 从会话日志读回被压缩的原文，只读；大块分页返回 |
 | `search_context` | 在压缩块的摘要和原文里按关键词搜索，结果回链到所属块 |
-| `acp_status` | 显示当前上下文构成、压缩块账本、nudge 判定和块对应的 seq；支持按块、按消息钻取 |
+| `acp_status` | 只读查询上下文构成、压缩块账本、nudge 判定和块对应的 seq。可按块、消息或区间查看，查询期间保留同一步的所有工具调用和结果。 |
 
 给人用的斜杠命令 `/acp-prune`，子命令是 `status`、`compress`、`decompress`、`config`。`status` 比 `acp_status` 多显示窗口来源和输出预留，`config` 用来热改设置。
 

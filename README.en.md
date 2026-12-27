@@ -53,7 +53,7 @@ Four model tools:
 | `compress` | Replaces a seq range with a model-written summary, aligning boundaries to tool-call/result pairs. Summarizing a block's summary again yields a shorter one (tier 2 / tier 3). |
 | `decompress` | Reads the original text back from the session log, read-only; large blocks are paginated. |
 | `search_context` | Searches summaries and original text by keyword, with links back to the owning block. |
-| `acp_status` | Shows the current context breakdown, the block ledger, nudge decisions, and each block's seq range; supports drilling into a block or message. |
+| `acp_status` | Shows the context breakdown, block ledger, nudge decisions, and each block's seq range. Read-only views by block, message, or range preserve all tool calls and results from the same step. |
 
 The slash command `/acp-prune` has four subcommands: `status`, `compress`, `decompress`, and `config`. `status` also shows the window source and output reserve that `acp_status` omits; `config` changes settings at runtime.
 
