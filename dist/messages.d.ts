@@ -202,7 +202,7 @@ export declare function surfaceEventsOf(session: Session): SessionEvent[];
  * to anchor a block boundary that cannot find its messages, so T2/T3
  * distillation requires the full log, not just the visible surface.
  */
-export declare function allLogMessages(session: import('@deepseek-ai/dsh-session').Session): CoreMessage[];
+export declare function allLogMessages(session: Session): CoreMessage[];
 /** Extract the model-facing text of any surface message event. */
 export declare function extractEventText(event: SessionEvent): string;
 /** Count image/file blocks reachable from a content payload (same walk as extractText). */

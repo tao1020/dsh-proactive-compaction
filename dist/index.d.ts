@@ -39,6 +39,11 @@ import { type AmbientConfig } from './config.ts';
 import { type SettingsCommandSurface } from './settings.ts';
 import { type PresetName } from './presets.ts';
 export { AcpStateStore } from './state.ts';
+export declare function nativeStatus(): {
+    readonly engine: "rust" | "typescript";
+    readonly reason: "disabled" | "unavailable" | "incompatible" | "runtime" | undefined;
+};
+export declare function nativeIndexBytes(): number;
 export { DEFAULT_AMBIENT_MAX_CHARS, kernelConfigFor, type AmbientConfig, type KernelConfigInput } from './config.ts';
 export { ambientIdentityOf, composeAmbientFrame, renderAmbientBody, type AmbientJobRegistry, type AmbientJobView } from './ambient.ts';
 export { AMBIENT_FRAME_PREFIX, ambientTurnOfText, isAmbientRow } from './messages.ts';
