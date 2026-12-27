@@ -78,3 +78,9 @@ export declare function isPluginWrittenCompaction(data: {
     tier?: unknown;
     kernelBlockId?: unknown;
 }): boolean;
+/** Positive evidence only. Absence of rawOutput is a compatibility rule for replay, not a source. */
+export declare function acpLedgerEvidence(data: {
+    rawOutput?: unknown;
+    tier?: unknown;
+    kernelBlockId?: unknown;
+}): AcpBlockLedgerPayload | undefined;

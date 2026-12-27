@@ -19,7 +19,12 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { SessionEvent } from '@deepseek-ai/dsh-session';
 import { type ToolEnvironment } from './tools.ts';
 export declare const DASHBOARD_RPC_PATH = "/dsh-proactive-compaction";
-export interface DashboardTimelinePoint {
+interface DashboardLimits {
+    modelWindow: number | null;
+    nativeThreshold: number | null;
+    nativeStatus: 'current' | 'estimated' | 'disabled' | 'unknown';
+}
+export interface DashboardTimelinePoint extends DashboardLimits {
     seq: number;
     time: number;
     /** Request input tokens (uncached + cacheRead + cacheWrite). */
@@ -31,16 +36,30 @@ export interface DashboardTimelinePoint {
     /** cacheRead / tokens * 100, or null when the provider reported no cache fields. */
     hitPct: number | null;
 }
+type CompactionSource = 'acp' | 'acp-tool' | 'acp-command' | 'acp-overflow' | 'dsh' | 'dsh-command' | 'unknown';
+interface DashboardCompaction {
+    seq: number;
+    time: number;
+    source: CompactionSource;
+    /** Count of metered requests before this summary, not a tool call count. */
+    afterRequest: number;
+    beforeTokens: number | null;
+    afterTokens: number | null;
+}
 export interface DashboardCompactionMark {
     seq: number;
     time: number;
     /** Index into the returned (sliced) timeline where this fold becomes visible. */
     atPoint: number;
     shadowed: number;
+    source: 'acp' | 'dsh' | 'unknown';
+    count: number;
 }
 export interface DashboardTimeline {
     points: DashboardTimelinePoint[];
     compactions: DashboardCompactionMark[];
+    history: DashboardCompaction[];
+    limits: DashboardLimits;
     /** Number of usage points before slicing (the chart shows the latest slice). */
     totalPoints: number;
     peakTokens: number;
@@ -115,6 +134,8 @@ export interface DashboardSession {
     };
     timeline: DashboardTimelinePoint[];
     compactions: DashboardCompactionMark[];
+    history: DashboardCompaction[];
+    limits: DashboardLimits;
     totalPoints: number;
 }
 export interface DashboardSnapshot {
@@ -127,12 +148,28 @@ export interface DashboardEngine {
     /** Read-only snapshot for the given session (or the most recently active one). */
     dashboardSnapshot(sessionId?: string): Promise<DashboardSnapshot>;
 }
+interface NativePolicy {
+    thresholdRatio?: number;
+    headroomTokens?: number;
+    retainTail?: boolean;
+    retainTokens?: number;
+    retainRatio?: number;
+    summarizationProvider?: string;
+    minSummaryTokens?: number;
+}
+interface NativeConfig extends NativePolicy {
+    auto: boolean;
+    modelPolicies?: readonly (NativePolicy & {
+        provider: string;
+        model: string;
+    })[];
+}
 /**
  * Rebuild the per-request context trajectory from durable session events.
  * `assistant/message` carries the provider-reported TokenUsage; input counts
  * are disjoint, so total request input = inputTokens + cacheRead + cacheWrite.
  */
-export declare function buildSessionTimeline(events: readonly SessionEvent[]): DashboardTimeline;
+export declare function buildSessionTimeline(events: readonly SessionEvent[], config?: NativeConfig): DashboardTimeline;
 /**
  * Compute the Dashboard payload. Read-only: never calls the model and never
  * appends events. The snapshot intentionally includes all live Sessions (not
@@ -145,3 +182,4 @@ export declare function collectDashboardSnapshot(ctx: Context, env: ToolEnvironm
  * refused and the request payload is bounded.
  */
 export declare function registerDashboardRpc(ctx: Context, engine: DashboardEngine): void;
+export {};

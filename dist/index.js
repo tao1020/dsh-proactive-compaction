@@ -8491,8 +8491,11 @@ function encodeAcpBlockLedger(payload) {
   return [{ type: "text", text: JSON.stringify(obj) }];
 }
 function decodeAcpBlockLedger(rawOutput) {
+  return readAcpBlockLedger(rawOutput) ?? {};
+}
+function readAcpBlockLedger(rawOutput) {
   try {
-    if (!Array.isArray(rawOutput)) return {};
+    if (!Array.isArray(rawOutput)) return void 0;
     for (const block of rawOutput) {
       if (block === null || typeof block !== "object") continue;
       const candidate = block;
@@ -8516,27 +8519,20 @@ function decodeAcpBlockLedger(rawOutput) {
       if (isStringArray(record.verifiedReadings)) result.verifiedReadings = [...record.verifiedReadings];
       return result;
     }
-    return {};
+    return void 0;
   } catch {
-    return {};
+    return void 0;
   }
 }
 function isPluginWrittenCompaction(data) {
-  const embedded = decodeAcpBlockLedger(data.rawOutput);
-  if (data.rawOutput === void 0) return true;
-  if (Array.isArray(data.rawOutput)) {
-    for (const block of data.rawOutput) {
-      if (block === null || typeof block !== "object") continue;
-      const candidate = block;
-      if (candidate.type !== "text" || typeof candidate.text !== "string") continue;
-      try {
-        const parsed = JSON.parse(candidate.text);
-        if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) && parsed[ACP_BLOCK_LEDGER_MARKER] === ACP_BLOCK_LEDGER_VERSION) return true;
-      } catch {
-      }
-    }
-  }
-  return embedded.tier !== void 0 || typeof embedded.kernelBlockId === "string" || data.tier === 1 || data.tier === 2 || data.tier === 3 || typeof data.kernelBlockId === "string";
+  return data.rawOutput === void 0 || acpLedgerEvidence(data) !== void 0;
+}
+function acpLedgerEvidence(data) {
+  const embedded = readAcpBlockLedger(data.rawOutput);
+  if (embedded !== void 0) return embedded;
+  if (typeof data.kernelBlockId === "string") return { kernelBlockId: data.kernelBlockId };
+  if (data.tier === 1 || data.tier === 2 || data.tier === 3) return { tier: data.tier };
+  return void 0;
 }
 
 // src/inject-trace.ts
@@ -13103,7 +13099,6 @@ ${body}`;
 // src/dashboard.ts
 var DASHBOARD_RPC_PATH = "/dsh-proactive-compaction";
 var MAX_TIMELINE_POINTS = 120;
-var MAX_COMPACTION_MARKS = 40;
 var MAX_SESSIONS = 30;
 function positiveInt(value) {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
@@ -13122,13 +13117,82 @@ function summaryTextOf(summary) {
   }
   return text;
 }
-function buildSessionTimeline(events) {
+function readNativePolicy(policy) {
+  const { thresholdRatio, headroomTokens, retainTail, retainTokens, retainRatio, summarizationProvider, minSummaryTokens } = policy;
+  return { thresholdRatio, headroomTokens, retainTail, retainTokens, retainRatio, summarizationProvider, minSummaryTokens };
+}
+function nativeConfigFor(agent, env) {
+  if (!agent) return void 0;
+  try {
+    const engine = hostService(agent.ctx, "compaction");
+    if (engine?.env === env) return { auto: false };
+    const config = engine?.config;
+    const auto = config?.auto;
+    if (!config || typeof auto !== "boolean") return void 0;
+    if (!auto) return { auto };
+    const modelPolicies = config.modelPolicies?.map((policy) => ({
+      provider: policy.provider,
+      model: policy.model,
+      ...readNativePolicy(policy)
+    }));
+    return { auto, modelPolicies, ...readNativePolicy(config) };
+  } catch {
+    return void 0;
+  }
+}
+function limitsFor(route, config) {
+  const window = route.contextWindow;
+  const modelWindow = typeof window === "number" && Number.isSafeInteger(window) && window > 0 ? window : null;
+  const unavailable = { modelWindow, nativeThreshold: null, nativeStatus: "unknown" };
+  if (config?.auto === false) return { ...unavailable, nativeStatus: "disabled" };
+  if (modelWindow === null) return unavailable;
+  const policies = config?.modelPolicies ?? [];
+  if (policies.length && (!route.provider || !route.model)) return unavailable;
+  const override = policies.find((item) => item?.provider === route.provider && item?.model === route.model);
+  const ratio = config ? override?.thresholdRatio ?? config.thresholdRatio : 0.9;
+  const headroom = config ? override?.headroomTokens ?? config.headroomTokens : 32768;
+  if (typeof ratio !== "number" || !(ratio > 0 && ratio <= 1) || typeof headroom !== "number" || !Number.isSafeInteger(headroom) || headroom < 0) return unavailable;
+  const nativeThreshold = Math.floor(Math.min(modelWindow * ratio, modelWindow - headroom));
+  if (nativeThreshold <= 0) return unavailable;
+  const retainTokens = override?.retainRatio === void 0 ? override?.retainTokens ?? config?.retainTokens : void 0;
+  if ((override?.retainTail ?? config?.retainTail) && retainTokens !== void 0 && retainTokens >= nativeThreshold) return unavailable;
+  const minSummary = override?.minSummaryTokens ?? config?.minSummaryTokens;
+  if ((override?.summarizationProvider ?? config?.summarizationProvider) === "" && minSummary !== void 0) {
+    const room = modelWindow - nativeThreshold;
+    if (minSummary > Math.floor(room - Math.min(32768, room / 4))) return unavailable;
+  }
+  return { modelWindow, nativeThreshold, nativeStatus: config ? "current" : "estimated" };
+}
+var NATIVE_PREAMBLE = "This is an automatically generated checkpoint condensing an earlier span of the conversation to free up context.";
+function compactionSource(events, index, summary) {
+  const data = events[index].data;
+  if (!data) return "unknown";
+  const ledger = acpLedgerEvidence(data);
+  if (ledger) {
+    if (ledger.topic === "context-overflow recovery" && isEngineWrittenSummary(summary)) return "acp-overflow";
+    if (ledger.kernelBlockId) return "acp-tool";
+    const start = events[index - 1];
+    const command = events[index - 2];
+    if (data.compactionId && start?.type === "compaction/start" && start.data?.compactionId === data.compactionId && command?.type === "command/run" && command.data?.name === "acp-prune" && typeof command.data.args === "string" && /^compress(?:\s|$)/.test(command.data.args.trim())) return "acp-command";
+    return "acp";
+  }
+  const checkpoint = events[index + 1];
+  if (!data.compactionId || checkpoint?.type !== "user/message" || !checkpoint.data || checkpointCompactionIdOf(checkpoint) !== data.compactionId) return "unknown";
+  const first = checkpoint.data.content?.[0];
+  if (first?.type !== "text" || typeof first.text !== "string" || !first.text.startsWith(NATIVE_PREAMBLE)) return "unknown";
+  const source = checkpoint.data.source;
+  return data.sourceCommandId || source?.sourceCommandId ? "dsh-command" : "dsh";
+}
+function buildSessionTimeline(events, config) {
   const allPoints = [];
-  const rawCompactions = [];
+  const history = [];
+  const marks = /* @__PURE__ */ new Map();
+  let limits = limitsFor({}, config);
   let totalSavedTokens = 0;
-  let foldCount = 0;
-  for (const event of events) {
-    if (event.type === "assistant/message") {
+  for (const [index, event] of events.entries()) {
+    if (event.type === "request/context") {
+      limits = limitsFor(event.data ?? {}, config);
+    } else if (event.type === "assistant/message") {
       const usage = event.data?.usage;
       if (usage === void 0 || usage === null || typeof usage !== "object") continue;
       const input = positiveInt(usage.inputTokens);
@@ -13140,6 +13204,7 @@ function buildSessionTimeline(events) {
       const hasCacheData = typeof usage.cacheReadTokens === "number" || typeof usage.cacheWriteTokens === "number";
       const hitPct = hasCacheData && tokens > 0 ? cacheRead / tokens * 100 : null;
       allPoints.push({
+        ...limits,
         seq: event.seq,
         time: typeof event.time === "number" ? event.time : 0,
         tokens,
@@ -13152,14 +13217,22 @@ function buildSessionTimeline(events) {
     } else if (event.type === "compaction/summary") {
       const data = event.data;
       const shadowed = positiveInt(data?.shadowedTokenCount);
-      const summaryTokens = positiveInt(defaultCountTokens(summaryTextOf(data?.summary)));
+      const summary = summaryTextOf(data?.summary);
+      const summaryTokens = positiveInt(defaultCountTokens(summary));
       totalSavedTokens += shadowed - summaryTokens;
-      foldCount += 1;
-      rawCompactions.push({
-        seq: event.seq,
-        time: typeof event.time === "number" ? event.time : 0,
-        shadowed
-      });
+      const afterRequest = allPoints.length;
+      const source = compactionSource(events, index, summary);
+      const time = typeof event.time === "number" ? event.time : 0;
+      history.push({ seq: event.seq, time, source, afterRequest, beforeTokens: allPoints.at(-1)?.tokens ?? null, afterTokens: null });
+      const family = source.startsWith("acp") ? "acp" : source.startsWith("dsh") ? "dsh" : "unknown";
+      const key = `${afterRequest}:${family}`;
+      const mark = marks.get(key);
+      if (mark) {
+        mark.count += 1;
+        mark.shadowed += shadowed;
+      } else {
+        marks.set(key, { seq: event.seq, time, source: family, atPoint: afterRequest, shadowed, count: 1 });
+      }
     }
   }
   const totalPoints = allPoints.length;
@@ -13167,21 +13240,20 @@ function buildSessionTimeline(events) {
   const start = Math.max(0, totalPoints - MAX_TIMELINE_POINTS);
   const points = allPoints.slice(start);
   const compactions = [];
-  for (const mark of rawCompactions) {
-    if (points.length === 0) break;
-    let fullIndex = allPoints.findIndex((point) => point.seq > mark.seq);
-    if (fullIndex < 0) fullIndex = allPoints.length - 1;
-    const atPoint = fullIndex - start;
-    if (atPoint < 0 || atPoint >= points.length) continue;
-    compactions.push({ ...mark, atPoint });
+  for (const row of history) row.afterTokens = allPoints[row.afterRequest]?.tokens ?? null;
+  for (const mark of marks.values()) {
+    if (mark.atPoint < start || mark.atPoint >= totalPoints) continue;
+    compactions.push({ ...mark, atPoint: mark.atPoint - start });
   }
   return {
     points,
-    compactions: compactions.slice(-MAX_COMPACTION_MARKS),
+    compactions,
+    history,
+    limits,
     totalPoints,
     peakTokens,
     totalSavedTokens: Math.max(0, totalSavedTokens),
-    foldCount
+    foldCount: history.length
   };
 }
 function latestTitle(events) {
@@ -13271,28 +13343,22 @@ async function collectDashboardSnapshot(ctx, env, requestedSessionId) {
     agents = [];
   }
   const withSummary = live.map(summaryOf).sort((a, b) => b.summary.updatedAt - a.summary.updatedAt);
-  let selected;
-  if (requestedSessionId !== void 0) {
-    selected = withSummary.find((entry) => entry.summary.id === requestedSessionId)?.events !== void 0 ? live.find((session) => String(session.id) === requestedSessionId) : sessionsService?.get?.(requestedSessionId);
-    if (selected === void 0) {
-      try {
-        selected = sessionsService?.get?.(requestedSessionId);
-      } catch {
-        selected = void 0;
-      }
+  const sessions = withSummary.slice(0, MAX_SESSIONS).map((entry) => entry.summary);
+  const target = requestedSessionId ?? withSummary[0]?.summary.id;
+  let selected = live.find((session) => String(session.id) === target);
+  if (!selected && requestedSessionId !== void 0) {
+    try {
+      selected = sessionsService?.get?.(requestedSessionId);
+    } catch {
+      selected = void 0;
     }
   }
-  if (selected === void 0) selected = live.find((session) => String(session.id) === withSummary[0]?.summary.id) ?? live[0];
-  if (selected === void 0) {
-    return { generatedAt: Date.now(), sessions: [], selectedId: null, session: null };
+  if (!selected || String(selected.id) !== target) {
+    return { generatedAt: Date.now(), sessions, selectedId: null, session: null };
   }
   const selectedSummary = withSummary.find((entry) => entry.summary.id === String(selected.id));
   const events = selectedSummary?.events ?? selected.snapshotEvents();
   const title = titleOf(selected, events);
-  const timeline = buildSessionTimeline(events);
-  const latestPoint = timeline.points[timeline.points.length - 1];
-  const latestHitPct = latestPoint?.hitPct ?? null;
-  const avgHitPct = averageHitPct(timeline.points);
   const agent = agents.find((candidate) => {
     try {
       return String(candidate.id) === String(selected.id) || String(candidate.session?.id) === String(selected.id);
@@ -13300,6 +13366,10 @@ async function collectDashboardSnapshot(ctx, env, requestedSessionId) {
       return false;
     }
   });
+  const nativeConfig = nativeConfigFor(agent, env);
+  const timeline = buildSessionTimeline(events, nativeConfig);
+  const latestHitPct = timeline.points.at(-1)?.hitPct ?? null;
+  const avgHitPct = averageHitPct(timeline.points);
   let state = env.store.stateFor(selected);
   let pressure = null;
   let breakdown = null;
@@ -13351,6 +13421,8 @@ async function collectDashboardSnapshot(ctx, env, requestedSessionId) {
       pressure = null;
     }
   }
+  const win = pressure?.window;
+  const limits = timeline.limits.modelWindow === null && (win?.source === "auto" || win?.source === "projection") ? limitsFor({ contextWindow: win.rawLimit, provider: win.provider ?? void 0, model: win.model ?? void 0 }, nativeConfig) : timeline.limits;
   const sessionView = {
     id: String(selected.id),
     title,
@@ -13372,11 +13444,13 @@ async function collectDashboardSnapshot(ctx, env, requestedSessionId) {
     },
     timeline: timeline.points,
     compactions: timeline.compactions,
+    history: timeline.history,
+    limits,
     totalPoints: timeline.totalPoints
   };
   return {
     generatedAt: Date.now(),
-    sessions: withSummary.slice(0, MAX_SESSIONS).map((entry) => entry.summary),
+    sessions,
     selectedId: String(selected.id),
     session: sessionView
   };
