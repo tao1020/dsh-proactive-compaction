@@ -114,72 +114,65 @@ window.__ModuleLoader__.load({
       // Context insights dashboard
       dashNav: '上下文洞察',
       dashTitle: '上下文洞察',
-      dashSub: '本地只读视图 · 不调用模型、不消耗 Token',
       dashRefresh: '刷新',
       dashLoading: '加载中…',
       dashError: '读取失败：',
       dashRetry: '重试',
       dashNoSessions: '暂无活动会话。发一条消息后再打开这里。',
       dashUnavailable: '暂时无法读取这个会话，请刷新重试。',
-      dashNoAgent: '当前会话没有活动 Agent，只显示历史用量和压缩块。',
+      dashNoAgent: '当前没有活动 Agent，显示历史输入。手动预算和提醒值取自当前设置。',
       dashSession: '会话',
       dashCardContext: '当前上下文',
-      dashCardTotalSaved: '已节省 Token',
-      dashTotalSavedNote: '累计 {n} 条摘要 · 相对未压缩约省 {pct}',
-      dashTotalSavedNoPct: '累计 {n} 条摘要（本地估算）',
-      dashTotalSavedEmpty: '还没有压缩过，暂无节省',
-      dashTotalSavedHint: '所有 compaction/summary 的折叠前 token 减去新摘要 token 的累计（本地估算）',
-      dashCardBlock: '活跃压缩块',
-      dashCardSaved: '已回收',
+      dashTotalSavedHint: '从被替换的原文中扣除摘要和保留引用，估算上下文净变化。',
       dashCardCache: '缓存命中率',
       dashCardWindow: 'ACP 输入预算',
       dashModelWindow: '模型实际窗口',
       dashNativeLine: 'DSH 原生压缩线',
-      dashEstimated: '默认估算，未确认是否启用',
+      dashEstimated: '按默认策略估算，启用状态未确认',
       dashDisabled: '已关闭',
       dashUnknown: '未知',
-      dashManual: '手动设置，未扣除输出预留',
+      dashManual: '手动设置',
       dashFallback: '默认预算，非模型窗口',
       dashUsed: '占 ACP 预算的 {pct}',
-      dashSavedNote: '当前活跃块回收的输入 Token',
-      dashCacheNote: '最近一次请求 · 均值 {avg}',
+      dashSavedNote: '活跃块已回收',
+      dashCacheNote: '均值 {avg}',
       dashWindowNote: '原始 {raw} · 预留输出 {reserved}',
-      dashChartTitle: '上下文大小轨迹',
-      dashChartNote: '最近 {n} 次有用量记录的请求 · 输入 Token（含缓存读写）',
+      dashChartTitle: '上下文趋势',
+      dashChartNote: '共 {n} 次请求',
+      dashSubset: '最近 {n} / 共 {total} 次请求',
+      dashSessionPeak: '会话峰值 {n}',
       dashBudgetLine: '当前 ACP 预算',
-      dashAcpReference: 'ACP 提醒（按当前预算）',
+      dashAcpReference: 'ACP 预算和提醒线',
       dashBeforeRequest: '请求前的压缩',
-      dashNativeNote: 'DSH 看下一次请求的预计用量，所以实际输入没到线也可能压缩。原生线按各次请求的窗口和当前可读的配置计算，不代表历史配置。',
+      dashNativeNote: 'DSH 按下一次请求的预计用量判断是否压缩。图中原生线根据各次请求的窗口和当前策略计算，策略不可读时标为估算。',
       dashViewRequests: '查看图中每次请求的数值',
       dashRequestIndex: '请求',
       dashInput: '实际输入',
-      dashAboveChart: '超出图表',
-      dashChartFooter: '{n} 次请求 · 峰值 {peak} · 最近 {latest} · 累计已省 {saved}',
-      dashChartEmpty: '还没有请求用量数据；发送一条消息后就会出现曲线。',
+      dashChartEmpty: '还没有请求用量数据。发送一条消息后再查看。',
       dashChartCacheTitle: '缓存命中率',
       dashChartCacheNote: '每次请求的 cacheRead / 总输入',
       dashThresholdMin: '起步',
       dashThresholdMax: '强提醒',
       dashThresholdEmergency: '紧急',
-      dashHistory: '压缩明细',
+      dashHistory: '压缩记录',
       dashHistoryCount: '{n} 条摘要',
-      dashHistoryNote: '一次调用可生成多条摘要。前后输入取自压缩前后最近的两次有用量记录的请求，差值不等于单条摘要的节省量。破折号表示暂无记录。',
+      dashHistoryNote: '每行对应一次成功压缩，一次可生成多条摘要。输入变化包含两次请求间的新增内容，展开可查看各条摘要的节省量。',
       dashHistoryEmpty: '还没有压缩记录。',
-      dashHistoryLegacy: '当前插件后端未提供完整明细。更新并重新加载插件后再查看。',
+      dashHistoryLegacy: '当前运行的插件后端缺少窗口和来源数据。重新加载新版插件后再刷新。',
       dashTime: '时间',
       dashSource: '触发来源',
-      dashRequest: '前后请求编号',
-      dashInputs: '前后输入（Token）',
+      dashRequest: '请求',
+      dashInputs: '压缩前后输入',
       dashNewer: '较新记录',
       dashOlder: '较早记录',
       dashAcp: 'ACP',
-      dashAcpTool: 'ACP · 模型调用 compress',
+      dashAcpTool: 'ACP · 模型调用',
       dashAcpCommand: 'ACP · 手动命令',
       dashAcpOverflow: 'ACP · 溢出恢复',
       dashDsh: 'DSH 原生',
       dashDshCommand: 'DSH 原生 · 手动命令',
-      dashBreakdownTitle: '当前上下文组成',
-      dashBreakdownTotal: '可见总计 {total}',
+      dashBreakdownTitle: '可见内容组成',
+      dashBreakdownTotal: '文本估算共 {total} Token',
       dashSystem: '规则/系统',
       dashTool: '工具输出',
       dashText: '对话文本',
@@ -196,6 +189,100 @@ window.__ModuleLoader__.load({
       dashColTopic: '主题',
       dashRetired: '已退休',
       dashLocalNote: '纯本地计算 · 不调用模型 · 不向对话写入任何内容',
+      dashCurrentUsage: '占模型窗口 {pct}',
+      dashReported: '来自 DSH 请求记录',
+      dashMissingWindow: '请求未记录窗口',
+      dashSavedEntry: '预计节省 {n} Token',
+      dashEarlier: 'DSH 原生线比 ACP 首次提醒低 {n} Token，可能先触发压缩。',
+      dashMarkerFilter: '仅显示第 {n} 次请求前的压缩',
+      dashRemaining: '距压缩线 {n}',
+      dashOver: '已超过 {n}',
+      dashPolicy: '按当前策略计算',
+      dashEst: '估算',
+      dashBudgetUse: '占预算 {pct}',
+      dashReservation: '预留输出 {n}',
+      dashBudgetOver: '比模型窗口高 {n}',
+      dashDetails: '逐次请求与计算说明',
+      dashPeak: '区间峰值',
+      dashLatest: '最近输入',
+      dashRecent: '近 {n} 次',
+      dashScaleAll: '展开完整纵轴',
+      dashScaleFocus: '聚焦当前窗口',
+      dashOffscale: '部分历史参考线超出纵轴',
+      dashRange: '请求范围',
+      dashFilters: '按触发来源筛选',
+      dashAll: '全部',
+      dashDiff: '输入变化',
+      dashSummaryCount: '摘要数',
+      dashMissing: '来源未记录',
+      dashBreakdownNote: '按当前可见文本估算，不含图片、文件和请求开销。',
+      dashInspect: '查看压缩记录',
+      dashModel: '模型',
+      dashUpdated: '更新于 {time}',
+      dashManualHint: '手动预算不会改变模型窗口，也不会自动扣除输出预留。',
+      dashUnknownLimit: '未记录',
+      dashHistoryPartial: '缺少调用记录的摘要按请求间隔和来源合并，标为「未确认」，不计入已确认次数。',
+      dashTotalOps: '本会话共压缩 {n} 次',
+      dashKnownOps: '本会话已确认压缩 {n} 次',
+      dashCountAbsent: '暂时无法确认压缩次数',
+      dashUnconfirmed: '{n} 条摘要缺少调用记录',
+      dashGraphOps: '图中压缩 {n} 次',
+      dashGraphConfirmed: '图中已确认 {n} 次',
+      dashOpCount: '{n} 次',
+      dashOpHeading: '压缩序号',
+      dashOpMissing: '未确认',
+      dashRecentOp: '最近一次压缩',
+      dashRecentLog: '最近记录',
+      dashUnmetered: '等待下一次请求',
+      dashSuccessHelp: '按成功的压缩操作统计，一次可写入多条摘要。',
+      dashMarkHint: '竖线表示压缩后的首次请求，点击编号查看记录。',
+      dashModelShort: '模型窗口',
+      dashNativeShort: 'DSH 原生',
+      dashBudgetShort: 'ACP 预算',
+      dashAbove: '超出当前纵轴',
+      dashAboveHint: '上方单独列出超出纵轴的阈值，展开可按比例查看。',
+      dashActiveCount: '活跃压缩块',
+      dashGen: '生成 {n} 条摘要',
+      dashDeltaShare: '下降 {pct}',
+      dashUpShare: '上升 {pct}',
+      dashContextSaved: '相比未压缩，预计节省',
+      dashContextAdded: '相比未压缩，预计增加',
+      dashContextZero: '未压缩过',
+      dashContextUnchanged: '上下文暂无净节省',
+      dashNoSavingsData: '节省比例暂无数据',
+      dashRecordGap: '有 {n} 条摘要缺少大小记录，暂不计算总比例。',
+      dashSavedPlain: '已记录净减少约 {n} Token',
+      dashAddedPlain: '已记录净增加约 {n} Token',
+      dashBeforeEstimate: '未压缩约',
+      dashAfterContext: '当前',
+      dashAfterRequest: '最近输入',
+      dashBilling: '费用参考',
+      dashBillingCaveat: '固定订阅费不会按节省比例下降。按量付费还要看缓存、输出和额外摘要请求。日志没有实际扣费金额。',
+      dashSaveBasis: '每次用被替换的内容减去保留的摘要和引用，累计得到净节省量。把它加回当前用量，估算未压缩大小。',
+      dashExceedsWindow: '未压缩估算已超过模型窗口，不能当作一次真实请求计费。',
+      dashLegacyEstimate: '有 {n} 条旧记录只按摘要正文估算。',
+      dashOldSavings: '旧版数据按摘要正文估算，可能高估节省量。',
+      dashAllUsage: '本会话已上报用量（Token）',
+      dashMainUsage: '对话请求',
+      dashSummaryUsage: '额外摘要请求',
+      dashUsageCalls: '请求数',
+      dashInputMiss: '未缓存输入',
+      dashReadCost: '缓存读取',
+      dashWriteCost: '缓存写入',
+      dashOutputCost: '输出',
+      dashRecordedTotal: '合计',
+      dashSourceType: '类型',
+      dashUnreported: '— 表示未单独上报。ACP 工具生成的摘要已包含在对话请求中。',
+      dashUnpriced: '有 {n} 次调用缺少完整用量记录。',
+      dashNoRecordedUsage: '暂无可核对的用量明细。',
+      dashCostPair: '最近一次压缩前后',
+      dashMissWarning: '总输入下降，但未缓存输入增加了 {n} Token，按量计费时可能更贵。',
+      dashInputRate: '输入费用试算',
+      dashInputRateHint: '填入同一币种的每百万 Token 单价，只比较这两次请求的输入费用。未计输出和额外摘要调用，无法推算全会话节省的金额。',
+      dashInputCost: '两次输入费用',
+      dashInvalidPrice: '请输入非负单价。',
+      dashSavedGrowth: '预计多占 {n} Token',
+      dashBreakEven: '按固定单价计算，缓存读取单价约为普通输入的 {pct} 时，两次输入费用相同。低于这个比例，后一次更贵。',
     };
 
     var en = {
@@ -273,72 +360,65 @@ window.__ModuleLoader__.load({
       // Context insights dashboard
       dashNav: 'Context insights',
       dashTitle: 'Context insights',
-      dashSub: 'Local read-only view · no model calls, no token cost',
       dashRefresh: 'Refresh',
       dashLoading: 'Loading…',
       dashError: 'Read failed: ',
       dashRetry: 'Retry',
       dashNoSessions: 'No active sessions. Send a message, then come back here.',
       dashUnavailable: 'This session is unavailable. Refresh to try again.',
-      dashNoAgent: 'This session has no live Agent; showing history and compressed blocks only.',
+      dashNoAgent: 'No live agent. Showing historical input. Manual budget and guides use current settings.',
       dashSession: 'Session',
       dashCardContext: 'Current context',
-      dashCardTotalSaved: 'Tokens saved',
-      dashTotalSavedNote: '{n} summaries · saved ~{pct} vs. uncompressed',
-      dashTotalSavedNoPct: '{n} summaries (local estimate)',
-      dashTotalSavedEmpty: 'No compressions yet, nothing saved',
-      dashTotalSavedHint: 'Sum over compaction/summary events of shadowed tokens minus the new summary tokens (local estimate)',
-      dashCardBlock: 'Active blocks',
-      dashCardSaved: 'Reclaimed',
+      dashTotalSavedHint: 'Estimated change after allowing for the complete summaries and retained quotes.',
       dashCardCache: 'Cache hit',
       dashCardWindow: 'ACP input budget',
       dashModelWindow: 'Actual model window',
       dashNativeLine: 'DSH native threshold',
-      dashEstimated: 'Default estimate, enablement unknown',
+      dashEstimated: 'Default estimate, activation unknown',
       dashDisabled: 'Off',
       dashUnknown: 'Unknown',
-      dashManual: 'Manual, no output reservation deducted',
+      dashManual: 'Manual',
       dashFallback: 'Default budget, not the model window',
       dashUsed: '{pct} of ACP budget',
-      dashSavedNote: 'Input tokens reclaimed by active blocks',
-      dashCacheNote: 'Latest request · avg {avg}',
+      dashSavedNote: 'Active blocks reclaimed',
+      dashCacheNote: 'Avg {avg}',
       dashWindowNote: 'raw {raw} · output reserved {reserved}',
-      dashChartTitle: 'Context size trajectory',
-      dashChartNote: 'Last {n} metered requests · input tokens including cache reads/writes',
+      dashChartTitle: 'Context trend',
+      dashChartNote: '{n} requests',
+      dashSubset: 'Last {n} of {total} requests',
+      dashSessionPeak: 'Session peak {n}',
       dashBudgetLine: 'Current ACP budget',
-      dashAcpReference: 'ACP reminders at the current budget',
+      dashAcpReference: 'ACP budget and reminders',
       dashBeforeRequest: 'Compactions before request',
-      dashNativeNote: 'DSH checks the projected next request, so it can compact before actual input reaches the line. The line uses each request’s window and the policy available now, not past settings.',
+      dashNativeNote: 'DSH evaluates projected input for the next request. Lines use each recorded window with today’s policy. Defaults are marked as estimates.',
       dashViewRequests: 'View values for each plotted request',
       dashRequestIndex: 'Request',
       dashInput: 'Actual input',
-      dashAboveChart: 'Above chart',
-      dashChartFooter: '{n} requests · peak {peak} · latest {latest} · saved {saved}',
-      dashChartEmpty: 'No usage points yet; send a message and the curve will appear.',
+      dashChartEmpty: 'No usage records yet. Send a message to see the chart.',
       dashChartCacheTitle: 'Cache hit rate',
       dashChartCacheNote: 'cacheRead / total input per request',
-      dashThresholdMin: 'first',
-      dashThresholdMax: 'strong',
-      dashThresholdEmergency: 'urgent',
+      dashThresholdMin: 'First',
+      dashThresholdMax: 'Strong',
+      dashThresholdEmergency: 'Urgent',
       dashHistory: 'Compaction history',
       dashHistoryCount: '{n} summaries',
-      dashHistoryNote: 'One call can write several summaries. The nearest metered requests before and after each summary do not measure its individual savings. A dash means no data yet.',
+      dashHistoryNote: 'Each successful compaction can produce several summaries. The input change includes new content between requests. Expand a row for per-summary savings.',
       dashHistoryEmpty: 'No compactions yet.',
-      dashHistoryLegacy: 'The current plugin backend does not provide full history. Update and reload the plugin to see it.',
+      dashHistoryLegacy: 'The running backend lacks window and source data. Reload the updated plugin, then refresh.',
       dashTime: 'Time',
       dashSource: 'Triggered by',
       dashRequest: 'Requests',
-      dashInputs: 'Input before → after (tokens)',
+      dashInputs: 'Input before → after',
       dashNewer: 'Newer',
       dashOlder: 'Older',
       dashAcp: 'ACP',
-      dashAcpTool: 'ACP · model called compress',
+      dashAcpTool: 'ACP · model tool',
       dashAcpCommand: 'ACP · manual command',
       dashAcpOverflow: 'ACP · overflow recovery',
       dashDsh: 'Native DSH',
       dashDshCommand: 'Native DSH · manual command',
-      dashBreakdownTitle: 'Current context composition',
-      dashBreakdownTotal: 'visible total {total}',
+      dashBreakdownTitle: 'Visible content',
+      dashBreakdownTotal: '{total} estimated text tokens',
       dashSystem: 'system',
       dashTool: 'tool output',
       dashText: 'conversation text',
@@ -355,6 +435,100 @@ window.__ModuleLoader__.load({
       dashColTopic: 'Topic',
       dashRetired: 'retired',
       dashLocalNote: 'Computed locally · no model calls · writes nothing to the conversation',
+      dashCurrentUsage: '{pct} of model window',
+      dashReported: 'Reported by DSH',
+      dashMissingWindow: 'Window not reported',
+      dashSavedEntry: 'Est. saved {n} tokens',
+      dashEarlier: 'The native threshold is {n} tokens below the first ACP reminder. DSH may compact first.',
+      dashMarkerFilter: 'Showing compactions before request {n}',
+      dashRemaining: '{n} to threshold',
+      dashOver: '{n} over threshold',
+      dashPolicy: 'Current policy',
+      dashEst: 'Est.',
+      dashBudgetUse: '{pct} of budget',
+      dashReservation: '{n} reserved for output',
+      dashBudgetOver: '{n} above model window',
+      dashDetails: 'Request data and calculations',
+      dashPeak: 'Range peak',
+      dashLatest: 'Last input',
+      dashRecent: 'Last {n}',
+      dashScaleAll: 'Fit all limits',
+      dashScaleFocus: 'Focus current window',
+      dashOffscale: 'Some earlier limits are above the chart',
+      dashRange: 'Request range',
+      dashFilters: 'Filter by source',
+      dashAll: 'All',
+      dashDiff: 'Input change',
+      dashSummaryCount: 'Summaries',
+      dashMissing: 'Source not recorded',
+      dashBreakdownNote: 'Estimates for visible text exclude images, files and request overhead.',
+      dashInspect: 'Inspect compaction',
+      dashModel: 'Model',
+      dashUpdated: 'Updated {time}',
+      dashManualHint: 'A manual budget leaves the model window unchanged and does not reserve output.',
+      dashUnknownLimit: 'Unavailable',
+      dashHistoryPartial: 'Summaries without a verified operation are grouped by request interval and source. These rows are excluded from confirmed counts.',
+      dashTotalOps: 'Session · {n} compactions',
+      dashKnownOps: 'Session · {n} confirmed compactions',
+      dashCountAbsent: 'Compaction count unavailable',
+      dashUnconfirmed: '{n} summaries without operation records',
+      dashGraphOps: '{n} compactions shown',
+      dashGraphConfirmed: '{n} confirmed in view',
+      dashOpCount: '{n}',
+      dashOpHeading: 'No.',
+      dashOpMissing: 'Unconfirmed',
+      dashRecentOp: 'Latest compaction',
+      dashRecentLog: 'Latest record',
+      dashUnmetered: 'Waiting for the next request',
+      dashSuccessHelp: 'Only successful operations count. One operation can write several summaries.',
+      dashMarkHint: 'Vertical lines mark the first request after compaction. Select a number to see the record.',
+      dashModelShort: 'Window',
+      dashNativeShort: 'DSH',
+      dashBudgetShort: 'Budget',
+      dashAbove: 'Above plot range',
+      dashAboveHint: 'Limits above the plotted range are listed separately. Expand to see them to scale.',
+      dashActiveCount: 'Active blocks',
+      dashGen: '{n} summaries',
+      dashDeltaShare: 'down {pct}',
+      dashUpShare: 'up {pct}',
+      dashContextSaved: 'Estimated context reduction',
+      dashContextAdded: 'Estimated context increase',
+      dashContextZero: 'No compactions yet',
+      dashContextUnchanged: 'No net reduction',
+      dashNoSavingsData: 'Savings unavailable',
+      dashRecordGap: '{n} summaries lack size data. No overall percentage is shown.',
+      dashSavedPlain: 'Recorded net reduction of ~{n} tokens',
+      dashAddedPlain: 'Recorded net increase of ~{n} tokens',
+      dashBeforeEstimate: 'Without compaction ≈',
+      dashAfterContext: 'Now',
+      dashAfterRequest: 'Last input',
+      dashBilling: 'Cost details',
+      dashBillingCaveat: 'A fixed subscription fee stays the same. Metered costs depend on caching, output, and extra summary requests. The log contains no charges.',
+      dashSaveBasis: 'Net savings add up the replaced content minus the retained summaries and quotes. Adding those savings back estimates the uncompressed size.',
+      dashExceedsWindow: 'The estimated uncompressed context exceeds the model window and could not be billed as a single request.',
+      dashLegacyEstimate: '{n} older entries use the summary text alone.',
+      dashOldSavings: 'Older data uses the summary text alone and can overstate savings.',
+      dashAllUsage: 'Reported session usage (tokens)',
+      dashMainUsage: 'Chat requests',
+      dashSummaryUsage: 'Extra summary requests',
+      dashUsageCalls: 'Calls',
+      dashInputMiss: 'Uncached input',
+      dashReadCost: 'Cache reads',
+      dashWriteCost: 'Cache writes',
+      dashOutputCost: 'Output',
+      dashRecordedTotal: 'Total',
+      dashSourceType: 'Type',
+      dashUnreported: 'A dash means the provider did not report a separate count. Chat requests already include ACP tool summaries.',
+      dashUnpriced: '{n} calls lack complete usage data.',
+      dashNoRecordedUsage: 'No reported usage details yet.',
+      dashCostPair: 'Around the latest compaction',
+      dashMissWarning: 'Total input fell but uncached input rose by {n} tokens. Metered input may cost more.',
+      dashInputRate: 'Estimate input costs',
+      dashInputRateHint: 'Enter rates per million tokens in one currency. This compares only the two inputs, excluding output and extra summary calls. It cannot establish session savings.',
+      dashInputCost: 'Estimated input costs',
+      dashInvalidPrice: 'Enter non-negative rates.',
+      dashSavedGrowth: 'Est. increase of {n} tokens',
+      dashBreakEven: 'At constant rates, the two input costs are equal when cache reads cost about {pct} of uncached input. Below that ratio, the later input costs more.',
     };
 
     var s = {
@@ -1375,71 +1549,213 @@ window.__ModuleLoader__.load({
     // Renders only values delivered by the host RPC; no model call, no
     // conversation write, no session-event subscribes on the client.
 
-    var ACP_DASH_CSS = [
-      '.acp-dash{width:100%;height:100%;max-height:100%;overflow:auto;box-sizing:border-box;padding:clamp(14px,2.2vw,28px);display:flex;flex-direction:column;gap:14px;color:var(--dsw-alias-label-primary,CanvasText);font-variant-numeric:tabular-nums}',
-      '.acp-dash *{box-sizing:border-box}',
-      '.acp-dash{isolation:isolate;container:insights / inline-size;--acp-input:var(--dsw-alias-brand-primary,currentColor);--acp-native:var(--dsw-alias-state-warn-primary,currentColor);--acp-tool:var(--dsw-alias-state-success-primary,currentColor)}',
-      '.acp-dash>*{flex-shrink:0}',
-      '.acp-dash-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}',
-      '.acp-dash h1{font-size:1.35rem;line-height:1.25;margin:0;letter-spacing:-.02em;font-weight:650}',
-      '.acp-sub{font-size:.8rem;line-height:1.4;color:var(--dsw-alias-label-secondary,var(--dsw-alias-label-tertiary,inherit))}',
-      '.acp-dash-top .acp-sub{margin-top:4px}',
-      '.acp-dash-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}',
-      '.acp-btn{font:inherit;font-size:.82rem;min-height:2rem;padding:0 10px;border-radius:8px;border:1px solid var(--dsw-alias-border-l2,currentColor);background:var(--dsw-alias-bg-base,transparent);color:inherit;cursor:pointer;white-space:nowrap}',
-      '.acp-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12))}',
-      '.acp-btn:disabled{opacity:.6;cursor:default}',
-      '.acp-select{font:inherit;font-size:.82rem;min-height:2rem;max-width:280px;min-width:0;padding:0 8px;border-radius:8px;border:1px solid var(--dsw-alias-border-l2,currentColor);background:var(--dsw-alias-bg-base,transparent);color:inherit}',
-      '.acp-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}',
-      '@container insights (width >= 1100px){.acp-cards{grid-template-columns:repeat(6,minmax(0,1fr))}}',
-      '@container insights (width < 560px){.acp-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.acp-cards .acp-value{font-size:1.1rem}.acp-chart svg text{font-size:15px}}',
-      '@container insights (width < 285px){.acp-cards{grid-template-columns:minmax(0,1fr)}}',
-      '.acp-card,.acp-panel{border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.3));border-radius:12px;background:color-mix(in srgb,currentColor 3%,transparent);min-width:0}',
-      '.acp-card{padding:12px 14px}',
-      '.acp-card-saved{border-color:var(--dsw-alias-state-success-primary,var(--dsw-alias-border-l2,rgba(128,128,128,.3)))}',
-      '.acp-card-saved .acp-value{color:var(--dsw-alias-state-success-primary,inherit)}',
-      '.acp-label{font-size:.76rem;line-height:1.3;color:var(--dsw-alias-label-secondary,inherit);margin-bottom:5px}',
-      '.acp-value{font-size:1.3rem;font-weight:650;line-height:1.25;overflow-wrap:anywhere}',
-      '.acp-note{font-size:.74rem;line-height:1.4;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary,inherit));margin-top:5px;overflow-wrap:anywhere}',
-      '.acp-progress{height:6px;border-radius:999px;background:color-mix(in srgb,currentColor 10%,transparent);margin-top:8px;overflow:hidden}',
-      '.acp-progress>span{display:block;height:100%;border-radius:inherit;background:var(--acp-input);max-width:100%}',
-      '.acp-panel{padding:12px 14px;display:flex;flex-direction:column;gap:8px}',
-      '.acp-panel-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}',
-      '.acp-panel h2{font-size:.95rem;line-height:1.3;margin:0;font-weight:650}',
-      '.acp-chart{width:100%;min-width:0;color:var(--dsw-alias-label-primary,CanvasText)}',
-      '.acp-chart-scroll{overflow-x:auto}',
-      '.acp-chart svg{display:block;width:100%;min-width:600px;height:auto}',
-      '.acp-chart-empty,.acp-empty{font-size:.84rem;line-height:1.5;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary,inherit));padding:18px 12px;text-align:center;border:1px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.3));border-radius:10px}',
-      '.acp-chart-meta{font-size:.75rem;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary,inherit))}',
-      '.acp-stack{display:flex;width:100%;height:14px;border-radius:999px;overflow:hidden;background:color-mix(in srgb,currentColor 8%,transparent)}',
-      '.acp-stack>span{display:block;height:100%;min-width:2px}',
-      '.acp-legend{display:flex;flex-wrap:wrap;gap:8px 14px;font-size:.78rem;color:var(--dsw-alias-label-secondary,inherit)}',
-      '.acp-legend-item{display:inline-flex;align-items:center;gap:5px;min-width:0}',
-      '.acp-line-key{width:22px;flex:none;border-top:2px solid}',
-      '.acp-source{display:inline-flex;gap:7px;align-items:center;white-space:nowrap}',
-      '.acp-glyph{display:inline-block;width:8px;height:8px;flex:none;background:currentColor}',
-      '.acp-glyph-acp{background:var(--acp-tool);border-radius:50%}',
-      '.acp-glyph-dsh{background:var(--acp-native);transform:rotate(45deg)}',
-      '.acp-history{max-block-size:min(23rem,55vh);overflow:auto;isolation:isolate}',
-      '.acp-dash :is(.acp-history,.acp-chart-scroll,summary,.acp-btn):focus-visible{outline:2px solid var(--acp-input);outline-offset:2px}',
-      '.acp-history .acp-table{border-collapse:separate;border-spacing:0;white-space:nowrap}',
-      '.acp-history .acp-table thead{position:sticky;inset-block-start:0;z-index:1;background:var(--dsw-alias-bg-layer-1,Canvas)}',
-      '.acp-history .acp-table th[scope=row]{position:sticky;inset-inline-start:0;background:var(--dsw-alias-bg-layer-1,Canvas)}',
-      '.acp-history .acp-table td,.acp-history .acp-table th{vertical-align:middle;padding:8px}',
-      '.acp-history .acp-table td:last-child,.acp-history .acp-table thead th:last-child{text-align:end}',
-      '.acp-history .acp-table thead th:first-child{position:sticky;inset-inline-start:0;background:var(--dsw-alias-bg-layer-1,Canvas)}',
-      '.acp-dash summary{cursor:pointer;font-size:.8rem;line-height:1.6}',
-      '.acp-pages{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:10px;font-size:.8rem}',
-      '.acp-swatch{width:9px;height:9px;border-radius:3px;flex:none}',
-      '.acp-table-wrap{width:100%;overflow-x:auto}',
-      '.acp-table{width:100%;border-collapse:collapse;font-size:.8rem}',
-      '.acp-table th{font-weight:550;text-align:left;color:var(--dsw-alias-label-secondary,inherit);white-space:nowrap;padding:5px 8px;border-bottom:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.3))}',
-      '.acp-table td{text-align:left;vertical-align:top;padding:6px 8px;border-bottom:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,.18));overflow-wrap:anywhere}',
-      '.acp-table tr:last-child td{border-bottom:none}',
-      '.acp-mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:nowrap}',
-      '.acp-notice{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:.82rem;line-height:1.4;padding:8px 12px;border-radius:9px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.3))}',
-      '.acp-error{color:var(--dsw-alias-state-error-primary,var(--dsw-alias-label-primary));border-color:var(--dsw-alias-state-error-primary,var(--dsw-alias-border-l2))}',
-      '.acp-local-note{font-size:.74rem;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary,inherit));text-align:center;padding:2px 0 4px}',
-    ].join('\n')
+    var ACP_DASH_CSS = `
+      .acp-dash{
+        --acp-fg:var(--dsw-alias-label-primary,#172337);--acp-muted:var(--dsw-alias-label-secondary,#627188);
+        --acp-paper:var(--dsw-alias-bg-layer-1,#fff);--acp-rule:color-mix(in srgb,var(--acp-fg) 11%,transparent);
+        --acp-wash:color-mix(in srgb,var(--acp-fg) 4%,transparent);
+        --acp-input:#2463eb;--acp-window:#7f8aa9;--acp-tool:#008579;--acp-native:#cd5a0b;--acp-budget:#835ad1;--acp-error:#c62847;
+        width:100%;height:100%;overflow:auto;isolation:isolate;container:insights / inline-size;box-sizing:border-box;
+        color:var(--acp-fg);font-size:13px;line-height:1.5;font-variant-numeric:tabular-nums;
+        padding:clamp(14px,2vw,28px) clamp(14px,2.4vw,36px) 100px;
+      }
+      :is([data-theme=dark],.dark,[data-color-scheme=dark]) .acp-dash{
+        --acp-fg:var(--dsw-alias-label-primary,#e8edf7);--acp-muted:var(--dsw-alias-label-secondary,#acb9ce);--acp-paper:var(--dsw-alias-bg-layer-1,#1b202b);
+        --acp-input:#79aaff;--acp-window:#a0adcd;--acp-tool:#4ad7bc;--acp-native:#ffab65;--acp-budget:#bf9dff;--acp-error:#fc869c;
+      }
+      @media(prefers-color-scheme:dark){
+        .acp-dash:not([data-theme=light] *):not(.light *){
+          --acp-fg:var(--dsw-alias-label-primary,#e8edf7);--acp-muted:var(--dsw-alias-label-secondary,#acb9ce);--acp-paper:var(--dsw-alias-bg-layer-1,#1b202b);
+          --acp-input:#79aaff;--acp-window:#a0adcd;--acp-tool:#4ad7bc;--acp-native:#ffab65;--acp-budget:#bf9dff;--acp-error:#fc869c;
+        }
+      }
+      .acp-dash *{box-sizing:border-box}
+      .acp-dash :is(h1,h2){color:inherit;font-size:16px;line-height:1.4;letter-spacing:-.02em;margin:0;font-weight:650}
+      .acp-dash h1{font-size:21px}
+      .acp-dash :is(button,select){font:inherit;color:inherit;cursor:pointer;background:none;border:none;margin:0;padding:0;line-height:1.4}
+      .acp-dash button:disabled{opacity:.5;cursor:default}
+      .acp-dash :focus-visible{outline:2px solid var(--acp-input);outline-offset:3px}
+      .acp-dash :is(.acp-btn,.acp-select){display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--acp-rule);border-radius:7px;height:31px;padding:0 10px;max-width:240px;white-space:nowrap;font-size:12px}
+      .acp-dash .acp-btn:hover:not(:disabled),.acp-dash .acp-row:hover{background:var(--acp-wash)}
+      .acp-dash-top,.acp-line,.acp-panel-head,.acp-pages,.acp-notice,.acp-legend,.acp-stats{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px}
+      .acp-dash-top,.acp-panel-head,.acp-notice{justify-content:space-between}
+      .acp-dash-top{margin-bottom:18px}
+      .acp-sub,.acp-legend,.acp-stats,.acp-local-note,.acp-pages{color:var(--acp-muted);font-size:12px}
+      .acp-route{max-width:50cqi;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+      .acp-dash .acp-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px 0;padding:18px 0;border-radius:12px;
+        background:linear-gradient(108deg,color-mix(in srgb,var(--acp-input) 8%,transparent),color-mix(in srgb,var(--acp-input) 3%,transparent));
+        border:1px solid color-mix(in srgb,var(--acp-input) 9%,transparent)}
+      .acp-metric{padding-inline:clamp(12px,2.35cqi,32px);min-width:0;overflow-wrap:anywhere}
+      .acp-metric+.acp-metric{border-left:1px solid var(--acp-rule)}
+      .acp-value{font-size:clamp(21px,3.1cqi,30px);line-height:1.25;letter-spacing:-.035em;font-weight:650;margin:5px 0}
+      .acp-metric:first-child .acp-value{color:var(--acp-input)}
+      .acp-metric:nth-child(3) .acp-value{color:var(--acp-native)}
+      .acp-panel{margin-top:23px;min-width:0;display:flex;flex-direction:column;gap:13px}
+      .acp-panel+.acp-panel{border-top:1px solid var(--acp-rule);padding-top:21px}
+      .acp-legend-item,.acp-badge,.acp-stat{display:inline-flex;align-items:center;gap:6px}
+      .acp-stat b{color:var(--acp-fg);font-weight:600}
+      .acp-stats{justify-content:space-between;gap:8px 16px}
+      .acp-dash .acp-toggle{display:inline-flex;align-items:center;gap:6px;color:var(--acp-muted);font-size:12px;white-space:nowrap}
+      .acp-dash .acp-toggle[aria-pressed=false] .acp-line-key{border-color:var(--acp-rule)!important}
+      .acp-dash .acp-toggle[aria-pressed=true] .acp-check{background:var(--acp-budget);border-color:var(--acp-budget);color:white}
+      .acp-check{display:inline-grid;place-items:center;font-size:10px;line-height:1;border:1px solid var(--acp-window);width:13px;height:13px;border-radius:3px}
+      .acp-advice{color:var(--acp-muted);font-size:12px;display:flex;gap:8px;align-items:flex-start;margin-top:10px}
+      .acp-advice svg{flex:none;margin-top:2px;color:var(--acp-native)}
+      .acp-dash .acp-entries{display:grid;gap:4px;margin-top:8px;font-size:12px;color:var(--acp-muted)}
+      .acp-dash .acp-entries .acp-line{gap:4px 18px}
+      .acp-dash .acp-toggle:hover,.acp-dash .acp-link{color:var(--acp-input)}
+      .acp-dash .acp-link{font-size:12px;text-align:start}
+      .acp-segments{display:inline-flex;gap:2px;flex-wrap:wrap;border-radius:8px;padding:3px;background:var(--acp-wash)}
+      .acp-dash .acp-segments button{padding:4px 10px;border-radius:6px;white-space:nowrap;font-size:12px;color:var(--acp-muted)}
+      .acp-dash .acp-segments button:is(:hover,[aria-pressed=true]){color:var(--acp-input)}
+      .acp-dash .acp-segments button[aria-pressed=true]{background:var(--acp-paper);box-shadow:0 1px 3px #1526481c,0 0 0 1px var(--acp-rule);font-weight:600}
+      .acp-line-key{display:inline-block;width:18px;border-top:2px solid;flex:none}
+      .acp-glyph{display:inline-block;flex:none;width:9px;height:9px;border:2px solid var(--acp-muted);background:var(--acp-paper)}
+      .acp-glyph-acp{border-radius:50%;border-color:var(--acp-tool)}
+      .acp-glyph-dsh{transform:rotate(45deg);border-color:var(--acp-native);margin-inline:1px}
+      .acp-plot{position:relative;height:clamp(186px,26cqi,300px);margin:11px 9px 26px 49px;cursor:crosshair;font-size:11px;color:var(--acp-muted);touch-action:pan-y}
+      .acp-plot-cache{height:104px}
+      .acp-savings{--gain:var(--acp-tool);padding:12px 15px;margin:12px 0;border-radius:10px;border:1px solid color-mix(in srgb,var(--gain) 17%,transparent);background:color-mix(in srgb,var(--gain) 4%,transparent)}
+      .acp-savings.acp-growth{--gain:var(--acp-native)}
+      .acp-saving-head,.acp-saving-result,.acp-saving-comparison{display:flex;align-items:center;flex-wrap:wrap;gap:5px 10px}
+      .acp-saving-head{justify-content:space-between;gap:10px 22px}
+      .acp-saving-result strong{font-size:23px;font-weight:680;color:var(--gain);line-height:1.25;letter-spacing:-.03em}
+      .acp-saving-result b{font-size:14px;font-weight:600;color:var(--gain)}
+      .acp-saving-comparison{flex:1 1 245px;max-width:410px;justify-content:space-between;font-size:12px;color:var(--acp-muted);line-height:1.3}
+      .acp-saving-track{flex:1 0 100%;background:color-mix(in srgb,var(--gain) 15%,transparent);height:5px;border-radius:4px;overflow:hidden}
+      .acp-saving-track>div{height:100%;background:var(--gain);border-radius:4px}
+      .acp-dash .acp-cost-btn{display:inline-flex;gap:5px;align-items:center;justify-content:center;color:var(--acp-input);font-size:12px;line-height:24px}
+      .acp-cost-btn[aria-expanded=true] svg{transform:rotate(180deg)}
+      .acp-cost-body{border-top:1px solid var(--acp-rule);padding-top:12px;margin-top:12px;display:grid;grid-template-columns:minmax(0,1fr);gap:9px;font-size:12px}
+      .acp-cost-body .acp-history{max-height:none}
+      .acp-cost-body .acp-table :is(td,th):not(:first-child){text-align:right}
+      .acp-comparison{background:var(--acp-paper);padding:12px;border-radius:8px;display:flex;flex-direction:column;gap:6px}
+      .acp-comparison summary{color:var(--acp-input)}
+      .acp-miss{color:var(--acp-native)}
+      .acp-rates{margin:9px 0}
+      .acp-rates label{display:inline-flex;gap:6px;align-items:center;color:var(--acp-muted)}
+      .acp-rates input{width:100px;font:inherit;color:var(--acp-fg);background:var(--acp-paper);padding:6px 8px;border:1px solid var(--acp-rule);border-radius:6px}
+      @container insights (max-width:765px){
+        .acp-saving-comparison{order:3;max-width:none;flex:1 0 100%}
+        .acp-saving-result strong{font-size:20px}
+        .acp-saving-head{gap:8px}
+      }
+      @container insights (max-width:460px){
+        .acp-savings{padding:11px 12px}
+        .acp-saving-result{width:100%}
+        .acp-saving-result>span{flex-basis:100%}
+        .acp-saving-comparison{order:0}
+      }
+      .acp-totals,.acp-plotted,.acp-dash .acp-latest{display:flex;align-items:center;flex-wrap:wrap;gap:7px 18px}
+      .acp-totals{margin-top:15px;line-height:1.5;font-size:13px}
+      .acp-totals strong{font-size:17px;letter-spacing:-.02em}
+      .acp-totals .acp-sub{padding-inline-start:14px;border-left:1px solid var(--acp-rule)}
+      .acp-plotted{font-size:12px;color:var(--acp-fg)}
+      .acp-dash .acp-latest{width:100%;background:var(--acp-wash);padding:11px 13px;border-radius:8px;text-align:start;font-size:12px}
+      .acp-dash .acp-latest:hover{background:color-mix(in srgb,var(--acp-input) 7%,transparent)}
+      .acp-latest .acp-link{margin-inline-start:auto}
+      .acp-plot:not(.acp-plot-cache){height:clamp(250px,29cqi,350px)}
+      .acp-plot-rail{--acp-rail:167px;margin-right:var(--acp-rail)}
+      .acp-axis{position:absolute;top:0;left:100%;height:100%;width:var(--acp-rail)}
+      .acp-axis svg{width:20px}
+      .acp-axis-label{display:flex;justify-content:space-between;align-items:center;gap:6px;white-space:nowrap;font-size:12px;line-height:1.2}
+      .acp-axis .acp-axis-label{position:absolute;left:25px;right:0;transform:translateY(-50%)}
+      .acp-axis-label b{font-weight:600}
+      .acp-axis-value{font-weight:500;color:var(--acp-muted)}
+      .acp-above{display:flex;align-items:center;justify-content:space-between;gap:8px 20px;padding:7px 0 7px 14px;border-block:1px dashed var(--acp-rule);font-size:12px;color:var(--acp-muted)}
+      .acp-above>div:last-child{flex:1}
+      .acp-outside{display:flex;align-items:center;gap:8px;min-height:19px}
+      .acp-outside .acp-line-key{border-top:1px dashed;flex:1;opacity:.75}
+      .acp-outside .acp-axis-label{width:142px}
+      .acp-hit{position:absolute;top:0;bottom:0;cursor:pointer;width:8px;transform:translateX(-50%)}
+      .acp-dash .acp-number-tag{position:absolute;transform:translateX(-50%);font-size:11px;line-height:17px;font-weight:650;padding:0 5px;background:color-mix(in srgb,currentColor 9%,transparent);border-radius:4px;white-space:nowrap}
+      .acp-dash .acp-number-tag:hover{box-shadow:inset 0 0 0 1px currentColor}
+      @container insights (max-width:750px){
+        .acp-plot-rail{--acp-rail:105px}
+        .acp-axis .acp-axis-label{display:grid;gap:0;font-size:11px;line-height:1.08}
+        .acp-totals,.acp-plotted,.acp-dash .acp-latest{gap:6px 12px}
+        .acp-totals .acp-sub{padding:0;border:none}
+      }
+      @container insights (max-width:510px){
+        .acp-plot-rail{--acp-rail:86px}
+        .acp-axis svg{width:13px}
+        .acp-axis .acp-axis-label{left:16px;font-size:10px}
+        .acp-above{padding-left:0}
+        .acp-totals strong{width:100%}
+        .acp-axis-label{font-size:11px}
+        .acp-plotted .acp-sub{width:100%}
+        .acp-dash .acp-latest{gap:6px 10px}
+        .acp-dash .acp-latest .acp-link{margin:0}
+        .acp-plot-rail .acp-tip{width:min(235px,calc(100% + 76px))}
+      }
+
+      .acp-plot svg,.acp-grid,.acp-tick,.acp-y,.acp-point,.acp-mark,.acp-cursor{position:absolute;pointer-events:none}
+      .acp-plot svg{inset:0;display:block;height:100%;overflow:visible}
+      .acp-plot>svg{width:100%}
+      .acp-grid{inset-inline:0;border-top:1px dashed var(--acp-rule)}
+      .acp-grid:first-child{border-top-style:solid}
+      .acp-y{right:calc(100% + 9px);transform:translateY(-50%);white-space:nowrap}
+      .acp-tick{top:calc(100% + 8px);transform:translateX(-50%);white-space:nowrap}
+      .acp-point,.acp-mark{transform:translate(-50%,-50%)}
+      .acp-point{height:10px;width:10px;border:2px solid var(--acp-paper);border-radius:50%;background:var(--acp-input)}
+      .acp-dash .acp-mark{position:absolute;pointer-events:auto;display:flex;align-items:center;justify-content:center;width:18px;height:21px;gap:1px;border-radius:6px;z-index:1}
+      .acp-mark .acp-glyph{width:11px;height:11px;box-shadow:0 0 0 1.5px var(--acp-paper)}
+      .acp-mark:hover .acp-glyph,.acp-mark:focus-visible .acp-glyph{scale:1.22}
+      .acp-cursor{inset-block:0;border-left:1px dashed var(--acp-input)}
+      .acp-tip{position:absolute;z-index:3;pointer-events:none;top:0;width:min(220px,100%);padding:11px 12px;color:var(--acp-fg);background:var(--acp-paper);border-radius:9px;font-size:12px;overflow-wrap:anywhere;border:1px solid var(--acp-rule);box-shadow:0 6px 20px #17233721}
+      .acp-tip .acp-line{justify-content:space-between;margin:4px 0;gap:2px 6px}
+      .acp-tip b{font-weight:600}
+      .acp-dash summary{cursor:pointer;color:var(--acp-muted);font-size:12px}
+      .acp-dash details[open]>summary{margin-bottom:9px}
+      .acp-table-wrap{width:100%;overflow:auto}
+      .acp-history{max-height:340px}
+      .acp-dash .acp-table{border-collapse:separate;border-spacing:0;width:100%;text-align:left;white-space:nowrap;color:inherit;font-size:12px;margin:0}
+      .acp-table :is(td,th){text-align:left;vertical-align:middle;padding:10px 11px;border:0;border-bottom:1px solid var(--acp-rule);font-weight:400}
+      .acp-table thead th{background:color-mix(in srgb,var(--acp-fg) 4%,var(--acp-paper));font-size:12px;color:var(--acp-muted);font-weight:500;padding-block:8px;position:sticky;top:0;z-index:1}
+      .acp-table thead th:first-child{border-top-left-radius:8px}
+      .acp-table thead th:last-child{border-top-right-radius:8px}
+      .acp-table tbody tr:last-child>*{border-bottom:none}
+      .acp-table .acp-topic{white-space:normal;overflow-wrap:anywhere;min-width:150px}
+      .acp-table .acp-number{text-align:right}
+      .acp-row{cursor:pointer}
+      .acp-row.is-open,.acp-details{background:color-mix(in srgb,var(--acp-input) 4%,transparent)}
+      .acp-row.is-open>*{border-bottom:0}
+      .acp-badge{color:var(--acp-muted);font-size:12px;background:color-mix(in srgb,currentColor 8%,transparent);border-radius:5px;font-weight:550;padding:3px 7px}
+      .acp-badge-acp,.acp-down{color:var(--acp-tool)}
+      .acp-badge-dsh{color:var(--acp-native)}
+      .acp-dash .acp-expand{display:flex;width:100%;gap:6px;align-items:center;text-align:start}
+      .acp-dash .acp-expand[aria-expanded=true] svg{transform:rotate(90deg)}
+      .acp-dash .acp-details td{padding:0 12px 12px 26px;white-space:normal;max-width:0;overflow-wrap:anywhere}
+      .acp-details .acp-line{gap:5px 14px}
+      .acp-details .acp-sub{margin-top:5px}
+      .acp-pages{justify-content:flex-end}
+      .acp-mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+      .acp-stack{height:13px;border-radius:5px;overflow:hidden;display:flex;gap:2px}
+      .acp-swatch{width:9px;height:9px;border-radius:3px}
+      .acp-notice,.acp-empty{border-radius:8px;background:var(--acp-wash);padding:12px 14px;margin:10px 0;overflow-wrap:anywhere}
+      .acp-empty{text-align:center;padding:22px 8px;color:var(--acp-muted)}
+      .acp-error{color:var(--acp-error)}
+      .acp-local-note{text-align:center;margin-top:22px}
+      @container insights (max-width:700px){
+        .acp-dash .acp-metrics{grid-template-columns:repeat(2,minmax(0,1fr));padding-block:14px}
+        .acp-metric:nth-child(3){border-left:0}
+        .acp-dash .acp-wide{display:none}
+        .acp-row td,.acp-table th{padding-inline:7px}
+        .acp-dash .acp-segments button{padding-inline:8px}
+        .acp-legend,.acp-line{gap:7px 10px}
+        .acp-stats{justify-content:flex-start}
+      }
+      @container insights (max-width:490px){
+        .acp-dash h1{font-size:18px}
+        .acp-dash .acp-compact-hide{display:none}
+        .acp-metric{padding-inline:10px;font-size:12px}
+        .acp-metric .acp-sub{font-size:11px}
+        .acp-plot{margin-left:41px}
+        .acp-dash .acp-mark{width:12px}
+        .acp-dash .acp-badge{padding:2px 5px}
+        .acp-tip{width:100%;top:10%}
+      }
+    `
 
     function acpPositive(v) {
       return typeof v === 'number' && isFinite(v) && v > 0 ? v : 0
@@ -1479,18 +1795,9 @@ window.__ModuleLoader__.load({
     function acpSource(source, t) {
       var family = acpFamily(source)
       return {
-        family: family, label: t(family === 'unknown' ? 'dashUnknown' : ACP_SOURCE_LABELS[source]),
+        family, label: t(family === 'unknown' ? 'dashUnknown' : ACP_SOURCE_LABELS[source]),
         color: family === 'acp' ? 'var(--acp-tool)' : family === 'dsh' ? 'var(--acp-native)' : 'currentColor',
       }
-    }
-
-    function acpSourceKey(source, t, count) {
-      var h = React.createElement
-      var info = acpSource(source, t)
-      return h('span', { className: 'acp-source', key: info.family },
-        h('span', { className: 'acp-glyph acp-glyph-' + info.family, 'aria-hidden': true }),
-        info.label + (count == null ? '' : ' ' + acpExact(count)),
-      )
     }
 
     function acpDataTable(label, columns, rows, key) {
@@ -1503,239 +1810,606 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function AcpCompactionHistory(props) {
-      var h = React.createElement
-      var t = props.t
-      var rows = props.history
-      var pageSize = 12
-      // Keep older rows in view while a refresh adds new ones.
-      var older = React.useState(null)
-      var end = older[0] == null ? rows.length : Math.min(older[0], rows.length)
-      var start = Math.max(0, end - pageSize)
-      var totals = { acp: 0, dsh: 0, unknown: 0 }
-      rows.forEach(function (row) { totals[acpFamily(row.source)] += 1 })
-      var columns = ['seq', t('dashTime'), t('dashSource'), t('dashRequest'), t('dashInputs')]
+    function acpTime(ms, seconds) {
+      if (!acpPositive(ms)) return '—'
+      const stamp = new Date(ms)
+      if (!Number.isFinite(stamp.getTime())) return '—'
+      const parts = [stamp.getHours(), stamp.getMinutes()]
+      if (seconds) parts.push(stamp.getSeconds())
+      return parts.map(n => String(n).padStart(2, '0')).join(':')
+    }
+
+    function acpOptions(label, options, selected, onSelect) {
+      const h = React.createElement
+      return h('div', { className: 'acp-segments', role: 'group', 'aria-label': label },
+        options.map(([id, text]) => h('button', {
+          key: id, type: 'button', 'aria-pressed': selected === id, onClick: () => onSelect(id),
+        }, text)))
+    }
+
+    function acpGlyph(family) {
+      return React.createElement('span', { key: family, 'aria-hidden': true, className: 'acp-glyph acp-glyph-' + family })
+    }
+
+    function acpBadge(source, t) {
+      const info = acpSource(source, t)
+      return React.createElement('span', { className: 'acp-badge acp-badge-' + info.family },
+        acpGlyph(info.family), info.family === 'unknown' ? t('dashMissing') : info.label)
+    }
+
+    function acpOverview(sess, t) {
+      const h = React.createElement
+      const { pressure, timeline = [] } = sess
+      const limits = sess.limits || {}
+      const win = (pressure || sess.manualGuides)?.window
+      const model = acpPositive(limits.modelWindow)
+      const native = acpPositive(limits.nativeThreshold)
+      const current = pressure?.tokens ?? timeline.at(-1)?.tokens
+      const margin = native - current
+      const manual = win?.source === 'explicit'
+      const remaining = Number.isFinite(current) && native
+        ? t(margin >= 0 ? 'dashRemaining' : 'dashOver').replace('{n}', acpExact(Math.abs(margin)))
+        : t('dashPolicy')
+      function metric(label, value, note, hint) {
+        return h('div', { className: 'acp-metric', title: hint },
+          h('div', null, t(label)), h('div', { className: 'acp-value' }, value),
+          h('div', { className: 'acp-sub' }, note))
+      }
+      const budget = !win ? '—' : win.source === 'default' ? t('dashFallback')
+        : manual ? t('dashManual') : t('dashReservation').replace('{n}', acpExact(win.outputReserved))
+      return h('div', { className: 'acp-metrics', key: 'overview' },
+        metric(pressure ? 'dashCardContext' : 'dashLatest', acpExact(current),
+          model && Number.isFinite(current) ? t('dashCurrentUsage').replace('{pct}', acpFmtPct(current / model * 100))
+            : pressure && win ? t('dashUsed').replace('{pct}', acpFmtPct(pressure.usagePct)) : '—'),
+        metric('dashModelWindow', acpExact(model || null),
+          !model ? t('dashMissingWindow') : limits.provider || t('dashReported'), model ? t('dashReported') : undefined),
+        metric('dashNativeLine', limits.nativeStatus === 'disabled' ? t('dashDisabled') : acpExact(native || null),
+          native ? (limits.nativeStatus === 'estimated' ? t('dashEst') + ' · ' : '') + remaining
+            : limits.nativeStatus === 'disabled' ? t('dashPolicy') : t('dashUnknownLimit'),
+          limits.nativeStatus === 'estimated' ? t('dashEstimated') : t('dashNativeNote')),
+        metric('dashCardWindow', acpExact(win?.limit), budget + (pressure && win ? ' · ' + t('dashBudgetUse').replace('{pct}', acpFmtPct(pressure.usagePct)) : ''),
+          manual ? t('dashManualHint') : win && t('dashWindowNote').replace('{raw}', acpExact(win.rawLimit)).replace('{reserved}', acpExact(win.outputReserved))))
+    }
+
+    // Number successful operations before any time, page or source filter.
+    // Legacy rows can locate a marker, but cannot prove a call count.
+    function acpOperations(history) {
+      const groups = new Map()
+      let ordinal = 0
+      for (const row of history) {
+        const known = Number.isSafeInteger(row.operationSeq)
+        const id = known ? 'op/' + row.operationSeq : 'interval/' + row.afterRequest + '/' + row.source
+        if (!groups.has(id)) groups.set(id, { ...row, id, ordinal: known ? ++ordinal : null, rows: [] })
+        groups.get(id).rows.push(row)
+      }
+      return Array.from(groups.values())
+    }
+
+    function acpCounts(operations) {
+      const counts = { all: 0, acp: 0, dsh: 0, unknown: 0, unresolved: 0 }
+      for (const op of operations) {
+        if (op.ordinal == null) counts.unresolved += op.rows.length
+        else {
+          counts.all++
+          counts[acpFamily(op.source)]++
+        }
+      }
+      return counts
+    }
+
+    // Compare the footprint at a single point in time. A cumulative
+    // replacement is not a provider's billed saving on each later request.
+    function acpSavingsView(sess) {
+      const { stats = {}, timeline = [], pressure } = sess
+      const history = Array.isArray(sess.history) ? sess.history : []
+      const accounting = stats.contextSavings
+      const delta = accounting?.netTokens ?? stats.totalSavedTokens
+      const missing = accounting?.missing ?? history.filter(row => row.savedTokens === null).length
+      // The last request is not a valid baseline for a subsequent, unmetered fold.
+      const pending = history.length > 0 && history.at(-1).afterTokens == null
+      const current = pressure?.tokens ?? (pending ? null : timeline.at(-1)?.tokens)
+      const baseline = !missing && Number.isFinite(delta) && current > 0 ? current + delta : null
+      const pct = baseline > 0 ? Math.abs(delta) / baseline * 100 : null
+      return { delta, missing, current, baseline, pct, accounting }
+    }
+
+    // This calculator deliberately prices two observed inputs only. Users
+    // supply their rates; the plugin neither fetches nor persists prices.
+    function AcpInputComparison({ before, after, request, t }) {
+      const h = React.createElement
+      const [rates, setRates] = React.useState({})
+      const fields = [['input', 'dashInputMiss'], ['cacheRead', 'dashReadCost'], ['cacheWrite', 'dashWriteCost']]
+        .filter(([key]) => before[key] > 0 || after[key] > 0)
+      const sameRoute = !!before.provider && !!before.model && before.provider === after.provider && before.model === after.model
+      const quoted = fields.length > 0 && fields.every(([key]) => rates[key]?.trim())
+      const valid = quoted && fields.every(([key]) => Number.isFinite(Number(rates[key])) && Number(rates[key]) >= 0)
+      const cost = point => fields.reduce((sum, [key]) => sum + point[key] * Number(rates[key]) / 1e6, 0)
+      const from = valid ? cost(before) : null
+      const to = valid ? cost(after) : null
+      const money = value => value.toLocaleString('en-US', { maximumSignificantDigits: 6 })
+      const missIncrease = before.tokens > after.tokens && after.input > before.input
+      // When writes are unchanged, the two input costs match exactly where
+      // the extra uncached tokens cost as much as the reduced cache reads.
+      const fewerReads = before.cacheRead - after.cacheRead
+      const breakEven = sameRoute && missIncrease && before.cacheWrite === after.cacheWrite && fewerReads > 0
+        ? (after.input - before.input) / fewerReads * 100 : null
+      const pair = (label, key) => h('span', { key, className: 'acp-stat' }, t(label),
+        h('b', null, acpExact(before[key]) + ' → ' + acpExact(after[key])))
+      return h('div', { className: 'acp-comparison' },
+        h('div', { className: 'acp-line' }, h('strong', null, t('dashCostPair') + ' · #' + request + ' → #' + (request + 1)),
+          pair('dashInput', 'tokens'), pair('dashInputMiss', 'input'), pair('dashReadCost', 'cacheRead'),
+          (before.cacheWrite > 0 || after.cacheWrite > 0) && pair('dashWriteCost', 'cacheWrite')),
+        missIncrease && h('div', { className: 'acp-miss' },
+          t('dashMissWarning').replace('{n}', acpExact(after.input - before.input)),
+          breakEven != null && ' ' + t('dashBreakEven').replace('{pct}', breakEven < .05 ? '<0.1%' : acpFmtPct(breakEven))),
+        sameRoute && fields.length > 0 && h('details', null,
+          h('summary', null, t('dashInputRate')),
+          h('div', { className: 'acp-sub' }, t('dashInputRateHint')),
+          h('div', { className: 'acp-line acp-rates' }, fields.map(([key, label]) =>
+            h('label', { key }, t(label), h('input', {
+              type: 'number', min: '0', step: 'any', inputMode: 'decimal', autoComplete: 'off',
+              value: rates[key] ?? '', placeholder: '—',
+              onChange: e => setRates({ ...rates, [key]: e.currentTarget.value }),
+            })))),
+          quoted && h('div', { className: 'acp-sub', role: 'status' },
+            valid && Number.isFinite(from + to)
+              ? t('dashInputCost') + '  ' + money(from) + ' → ' + money(to) +
+                (from > 0 && from !== to ? ' · ' + t(to < from ? 'dashDeltaShare' : 'dashUpShare')
+                  .replace('{pct}', acpFmtPct(Math.abs(to - from) / from * 100)) : '')
+              : t('dashInvalidPrice'))))
+    }
+
+    function acpBillingDetails(sess, savings, t) {
+      const h = React.createElement
+      const { stats = {}, timeline = [], history, limits } = sess
+      const usage = stats.usageTotals
+      const { accounting, baseline, missing } = savings
+      const request = history?.at(-1)?.afterRequest
+      const afterIndex = request - ((sess.totalPoints || timeline.length) - timeline.length)
+      const before = timeline[afterIndex - 1]
+      const after = timeline[afterIndex]
+      const callsMissing = (usage?.main?.missingRequests || 0) + (usage?.summary?.missingRequests || 0)
+      const columns = ['dashSourceType', 'dashUsageCalls', 'dashInputMiss', 'dashReadCost', 'dashWriteCost', 'dashOutputCost', 'dashRecordedTotal']
+      const rows = usage ? [['dashMainUsage', usage.main], ['dashSummaryUsage', usage.summary]]
+        .filter(([, group]) => group?.requests > 0) : []
+      return h('div', { className: 'acp-cost-body' },
+        h('div', null, t('dashBillingCaveat')),
+        h('div', { className: 'acp-sub' },
+          accounting ? t('dashSaveBasis') : t('dashOldSavings'),
+          accounting?.estimated > 0 && ' ' + t('dashLegacyEstimate').replace('{n}', accounting.estimated),
+          missing > 0 && ' ' + t('dashRecordGap').replace('{n}', missing),
+          limits?.modelWindow > 0 && baseline > limits.modelWindow && ' ' + t('dashExceedsWindow')),
+        before && after && !before.inputMissing && !after.inputMissing && before.hitPct != null && after.hitPct != null &&
+          h(AcpInputComparison, { key: request, request, before, after, t }),
+        rows.length ? h(React.Fragment, null,
+          h('strong', null, t('dashAllUsage')),
+          acpDataTable(t('dashAllUsage'), columns.map(key => t(key)), rows.map(([label, group]) =>
+            h('tr', { key: label }, h('th', { scope: 'row' }, t(label)),
+              ['requests', 'input', 'cacheRead', 'cacheWrite', 'output', 'total'].map(key =>
+                h('td', { key }, acpExact(group[key]))))), 'usage'),
+          h('div', { className: 'acp-sub' }, t('dashUnreported'),
+            !!callsMissing && ' ' + t('dashUnpriced').replace('{n}', callsMissing)))
+          : h('div', { className: 'acp-sub' }, t('dashNoRecordedUsage'),
+            !!callsMissing && ' ' + t('dashUnpriced').replace('{n}', callsMissing)))
+    }
+
+    function AcpSavings({ sess, t }) {
+      const h = React.createElement
+      const [expanded, setExpanded] = React.useState(false)
+      const savings = acpSavingsView(sess)
+      const { delta, missing, current, baseline, pct } = savings
+      const increased = delta < 0
+      const available = pct != null && Number.isFinite(pct)
+      const empty = sess.stats?.foldCount === 0
+      const label = !available ? 'dashNoSavingsData' : increased ? 'dashContextAdded'
+        : delta > 0 ? 'dashContextSaved' : empty ? 'dashContextZero' : 'dashContextUnchanged'
+      const amount = Number.isFinite(delta) ? acpExact(Math.abs(delta)) : '—'
+      const percent = pct > 0 && pct < .05 ? '<0.1%' : !increased && pct >= 99.95 ? '>99.9%' : acpFmtPct(pct)
+      const title = t('dashTotalSavedHint')
+      return h('div', { className: 'acp-savings' + (increased ? ' acp-growth' : '') },
+        h('div', { className: 'acp-saving-head' },
+          h('div', { className: 'acp-saving-result', title },
+            h('span', null, t(label)),
+            available && h('strong', null, percent),
+            available && h('b', null, amount + ' Token')),
+          available ? h('div', { className: 'acp-saving-comparison' },
+            h('span', null, t('dashBeforeEstimate') + ' ' + acpExact(baseline)),
+            h('span', null, '→ ' + t(sess.pressure?.tokens != null ? 'dashAfterContext' : 'dashAfterRequest') + ' ' + acpExact(current)),
+            h('div', { className: 'acp-saving-track', 'aria-hidden': true },
+              h('div', { style: { width: (100 * Math.abs(delta) / Math.max(current, baseline)) + '%' } })))
+            : h('span', { className: 'acp-sub' },
+              missing > 0 ? t('dashRecordGap').replace('{n}', missing) : Number.isFinite(delta)
+                ? t(increased ? 'dashAddedPlain' : 'dashSavedPlain').replace('{n}', amount) : '—'),
+          h('button', { type: 'button', className: 'acp-cost-btn', 'aria-expanded': expanded,
+            onClick: () => setExpanded(!expanded) }, t('dashBilling'),
+            h('svg', { width: 13, height: 13, viewBox: '0 0 16 16', 'aria-hidden': true, fill: 'none', stroke: 'currentColor' },
+              h('path', { d: 'M3 6l5 5 5-5', strokeWidth: 1.7 })))),
+        expanded && acpBillingDetails(sess, savings, t))
+    }
+
+    function acpSummary(operations, sess, t) {
+      const h = React.createElement
+      const counts = acpCounts(operations)
+      const label = counts.unresolved ? (counts.all ? 'dashKnownOps' : 'dashCountAbsent') : 'dashTotalOps'
+      const summaries = sess.history.length
+      return h('div', { className: 'acp-totals', key: 'totals', title: t('dashSuccessHelp') },
+        h('strong', null, t(label).replace('{n}', acpExact(counts.all))),
+        ['acp', 'dsh', 'unknown'].filter(f => counts[f] || (f !== 'unknown' && !counts.unresolved)).map(f =>
+          h('span', { className: 'acp-legend-item', key: f }, acpGlyph(f), acpSource(f, t).label,
+            h('b', null, t('dashOpCount').replace('{n}', acpExact(counts[f]))))),
+        h('span', { className: 'acp-sub' }, t('dashGen').replace('{n}', acpExact(summaries))),
+        counts.unresolved > 0 && h('span', { className: 'acp-sub' },
+          t('dashUnconfirmed').replace('{n}', acpExact(counts.unresolved))))
+    }
+
+    function acpLatest(op, t, inspect) {
+      if (!op) return null
+      const h = React.createElement
+      const { beforeTokens, afterTokens, afterRequest } = op
+      const delta = afterTokens - beforeTokens
+      const ratio = beforeTokens && afterTokens && delta
+        ? t(delta < 0 ? 'dashDeltaShare' : 'dashUpShare').replace('{pct}', acpFmtPct(Math.abs(delta) / beforeTokens * 100)) : ''
+      return h('button', { className: 'acp-latest', type: 'button', onClick: () => inspect(afterRequest) },
+        h('strong', null, op.ordinal ? t('dashRecentOp') + ' #' + op.ordinal : t('dashRecentLog')),
+        acpBadge(op.source, t), h('span', null, acpTime(op.time, true)),
+        h('b', null, acpExact(beforeTokens) + ' → ' + (afterTokens == null ? t('dashUnmetered') : acpExact(afterTokens))),
+        ratio && h('span', { className: delta < 0 ? 'acp-down' : '' }, ratio),
+        h('span', { className: 'acp-sub' }, t('dashHistoryCount').replace('{n}', op.rows.length)),
+        h('span', { className: 'acp-link' }, t('dashInspect') + ' →'))
+    }
+
+    function AcpCompactionHistory({ history, operations, t, focus, reset }) {
+      const h = React.createElement
+      const [filter, setFilter] = React.useState('all')
+      const [open, setOpen] = React.useState(null)
+      const [older, setOlder] = React.useState(null)
+      const anchor = React.useRef(null)
+      const pageSize = 8
+      const totals = acpCounts(operations)
+      const families = new Set(operations.map(op => acpFamily(op.source)))
+      const groups = operations.filter(op => focus ? op.afterRequest === focus.request
+        : filter === 'all' || acpFamily(op.source) === filter)
+      const end = older == null ? groups.length : Math.min(groups.length, older)
+      const start = Math.max(0, end - pageSize)
+      React.useEffect(() => {
+        if (!focus) return
+        setOlder(null)
+        setFilter('all')
+        setOpen(null)
+        anchor.current?.focus({ preventScroll: true })
+        anchor.current?.scrollIntoView({ block: 'nearest' })
+      }, [focus])
+      function select(value) {
+        reset()
+        setFilter(value)
+        setOlder(null)
+        setOpen(null)
+      }
+      function renderGroup(row) {
+        const { id, afterRequest, source, beforeTokens, afterTokens, time, rows } = row
+        const expanded = open === id || (focus != null && open == null)
+        const delta = beforeTokens == null || afterTokens == null ? null : afterTokens - beforeTokens
+        const pair = (beforeTokens == null ? '—' : '#' + afterRequest) + ' → ' +
+          (afterTokens == null ? '—' : '#' + (afterRequest + 1))
+        const inputs = acpExact(beforeTokens) + ' → ' + acpExact(afterTokens)
+        return h(React.Fragment, { key: id },
+          h('tr', { className: 'acp-row' + (expanded ? ' is-open' : ''), onClick: () => setOpen(expanded ? '' : id) },
+            h('th', { scope: 'row' }, h('button', { type: 'button', className: 'acp-expand', 'aria-expanded': !!expanded },
+              h('svg', { viewBox: '0 0 16 16', width: 13, height: 13, fill: 'none', stroke: 'currentColor', 'aria-hidden': true },
+                h('path', { d: 'M6 3l5 5-5 5', strokeWidth: 1.7 })),
+              h('b', null, row.ordinal ? '#' + row.ordinal : t('dashOpMissing')))),
+            h('td', { className: 'acp-compact-hide' }, acpTime(time, true)),
+            h('td', null, acpBadge(source, t)),
+            h('td', { className: 'acp-wide acp-sub' }, pair),
+            h('td', { className: 'acp-compact-hide' }, inputs),
+            h('td', { className: 'acp-number acp-compact-hide' + (delta < 0 ? ' acp-down' : '') }, (delta > 0 ? '+' : '') + acpExact(delta)),
+            h('td', { className: 'acp-number' }, rows.length)),
+          expanded && h('tr', { className: 'acp-details' }, h('td', { colSpan: 7 },
+            h('div', { className: 'acp-line' }, h('b', null, pair), h('span', null, inputs + ' Token'),
+              source === 'acp-tool' && h('span', { className: 'acp-mono' }, 'compress')),
+            h('div', { className: 'acp-entries' }, rows.map(item =>
+              h('div', { key: item.seq, className: 'acp-line' },
+                h('span', { className: 'acp-mono' }, 'seq ' + item.seq),
+                h('span', null, (item.time > 0 ? new Date(item.time).toLocaleDateString() + ' ' : '') + acpTime(item.time, true)),
+                h('span', null, acpSource(item.source, t).label),
+                item.savedTokens != null && h('span', null, t(item.savedTokens < 0 ? 'dashSavedGrowth' : 'dashSavedEntry').replace('{n}', acpExact(Math.abs(item.savedTokens))))))))),
+        )
+      }
+      const filters = ['all', 'acp', 'dsh', 'unknown'].filter(k => k === 'all' || families.has(k)).map(k => {
+        const label = k === 'all' ? t('dashAll') : k === 'unknown' ? t('dashUnknown') : k.toUpperCase()
+        return [k, totals.unresolved ? label : label + ' ' + t('dashOpCount').replace('{n}', totals[k])]
+      })
+      return h('section', { className: 'acp-panel', ref: anchor, tabIndex: -1, 'aria-label': t('dashHistory') },
+        h('div', { className: 'acp-panel-head' },
+          h('div', { className: 'acp-line' }, h('h2', null, t('dashHistory')),
+            h('span', { className: 'acp-sub' }, t('dashHistoryCount').replace('{n}', acpExact(history.length)))),
+          history.length > 0 && acpOptions(t('dashFilters'), filters, focus ? null : filter, select)),
+        focus && h('div', { className: 'acp-line' },
+          h('button', { className: 'acp-link', type: 'button', onClick: () => select('all') },
+            t('dashMarkerFilter').replace('{n}', focus.request + 1) + '  ×')),
+        history.length ? h('div', { className: 'acp-table-wrap' }, h('table', { className: 'acp-table', 'aria-label': t('dashHistory') },
+          h('thead', null, h('tr', null,
+            h('th', null, t('dashOpHeading')), h('th', { className: 'acp-compact-hide' }, t('dashTime')), h('th', null, t('dashSource')), h('th', { className: 'acp-wide' }, t('dashRequest')),
+            h('th', { className: 'acp-compact-hide' }, t('dashInputs')), h('th', { className: 'acp-number acp-compact-hide' }, t('dashDiff')),
+            h('th', { className: 'acp-number' }, t('dashSummaryCount')))),
+          h('tbody', null, groups.slice(start, end).reverse().map(renderGroup)))) : h('div', { className: 'acp-empty' }, t('dashHistoryEmpty')),
+        groups.length > pageSize && h('div', { className: 'acp-pages' },
+          h('span', { 'aria-live': 'polite' }, (groups.length - end + 1) + '–' + (groups.length - start) + ' / ' + groups.length),
+          h('button', { className: 'acp-btn', type: 'button', disabled: end === groups.length,
+            onClick: () => setOlder(end + pageSize >= groups.length ? null : end + pageSize) }, t('dashNewer')),
+          h('button', { className: 'acp-btn', type: 'button', disabled: start === 0, onClick: () => setOlder(start) }, t('dashOlder'))),
+        !!history.length && h('div', { className: 'acp-sub' }, t(totals.unresolved ? 'dashHistoryPartial' : 'dashHistoryNote')))
+    }
+
+    // Keep real inputs legible when a former route had a much larger window.
+    // Off-scale steps are omitted (never pinned to a fake value); the values
+    // remain in the tooltip and the user can expand the scale with one click.
+    function acpCeiling(n) {
+      const step = 10 ** Math.floor(Math.log10(Math.max(1, n))) / 5
+      return Math.max(4, Math.ceil(n * 1.04 / step) * step)
+    }
+
+    function acpSteps(points, key, ceiling, x, y) {
+      let path = ''
+      let connected = false
+      points.forEach((point, i) => {
+        const value = acpPositive(point[key])
+        if (!value || value > ceiling || (key === 'nativeThreshold' && point.nativeStatus === 'disabled')) {
+          connected = false
+          return
+        }
+        const left = i === 0 ? 0 : (x(i - 1) + x(i)) / 2
+        const right = i === points.length - 1 ? 1000 : (x(i) + x(i + 1)) / 2
+        path += (connected ? 'V' : 'M' + left + ' ') + y(value) + 'H' + right
+        connected = true
+      })
+      return path
+    }
+
+    // Separate nearby labels in the right margin, never the values on the
+    // plot. A short leader connects each label back to its true y coordinate.
+    function acpRail(entries, height) {
+      const gap = 100 * 25 / Math.max(240, height)
+      const sorted = entries.sort((a, b) => a.y - b.y)
+      const clusters = []
+      sorted.forEach((entry, i) => {
+        const cluster = { start: i, size: 1, sum: entry.y - i * gap }
+        while (clusters.length) {
+          const prev = clusters.at(-1)
+          if (prev.sum / prev.size <= cluster.sum / cluster.size) break
+          clusters.pop()
+          cluster.start = prev.start
+          cluster.size += prev.size
+          cluster.sum += prev.sum
+        }
+        clusters.push(cluster)
+      })
+      for (const { start, size, sum } of clusters) {
+        const base = Math.max(0, Math.min(sum / size, 100 - (sorted.length - 1) * gap))
+        for (let i = start; i < start + size; i++) sorted[i].top = base + i * gap
+      }
+      return sorted
+    }
+
+    function acpRailLabel(item) {
+      const h = React.createElement
+      return h('span', { className: 'acp-axis-label', key: item.key, title: item.label + ' · ' + acpExact(item.value),
+        style: { color: item.color, top: item.top == null ? undefined : item.top + '%' } },
+        h('b', null, item.short), h('span', { className: 'acp-axis-value' }, acpExact(item.value)))
+    }
+
+    function AcpPlot({ t, points, groups, start, ceiling, guides, refs, inspect, cache }) {
+      const h = React.createElement
+      const [hover, setHover] = React.useState(null)
+      const uid = React.useId().replace(/[^a-zA-Z0-9_-]/g, '')
+      const boxRef = React.useRef(null)
+      const [box, setBox] = React.useState({ width: 640, height: 260 })
+      React.useEffect(() => {
+        if (cache || !boxRef.current || typeof ResizeObserver === 'undefined') return
+        const observer = new ResizeObserver(([{ contentRect }]) => {
+          if (contentRect.width) setBox({ width: contentRect.width, height: contentRect.height })
+        })
+        observer.observe(boxRef.current)
+        return () => observer.disconnect()
+      }, [cache])
+      const last = points.length - 1
+      const requestNo = i => points[i].requestNo ?? (start + i + 1)
+      const x = i => last ? 1000 * i / last : 500
+      const y = value => 100 - 100 * value / ceiling
+      const measure = point => cache ? point.hitPct : point.tokens
+      const color = cache ? 'var(--acp-tool)' : 'var(--acp-input)'
+      const pos = i => ({ left: x(i) / 10 + '%', top: y(measure(points[i])) + '%' })
+      const line = (key, d, stroke, width, dash) => h('path', {
+        key, d, fill: 'none', stroke, strokeWidth: width, strokeDasharray: dash,
+        vectorEffect: 'non-scaling-stroke', strokeLinejoin: 'round', strokeLinecap: 'round',
+      })
+      const path = points.map((point, i) => (i ? 'L' : 'M') + x(i) + ' ' + y(measure(point))).join('')
+      const index = hover == null ? -1 : points.findIndex(p => p.seq === hover)
+      const active = points[index]
+      const events = i => groups.get(start + i) || []
+      const labels = i => events(i).map(row => (row.ordinal ? '#' + row.ordinal + ' · ' : '') +
+        acpSource(row.source, t).label + ' × ' + row.rows.length)
+      const rail = acpRail([...guides, ...refs.map(r => ({ ...r, value: points[last][r.key] }))]
+        .filter(g => g.value != null && g.value <= ceiling)
+        .map(g => ({ ...g, y: y(g.value) })), box.height)
+      const slots = [0, 0, 0]
+      const markers = []
+      points.forEach((point, i) => {
+        const rows = events(i)
+        if (!rows.length) return
+        const families = [...new Set(rows.map(row => acpFamily(row.source)))]
+        const color = families.length === 1 ? acpSource(families[0], t).color : 'var(--acp-muted)'
+        const numbers = rows.map(r => r.ordinal).filter(Number.isFinite)
+        const title = numbers.length ? '#' + numbers[0] + (numbers.length > 1 ? '–' + numbers.at(-1) : '') : ''
+        const width = 12 + title.length * 7
+        const px = Math.min(box.width - width / 2, Math.max(width / 2, x(i) * box.width / 1000))
+        const lane = title ? slots.findIndex(right => right <= px - width / 2 + 0.1) : -1
+        if (lane >= 0) slots[lane] = px + width / 2 + 3
+        markers.push({ point, i, families, color, title, lane, px })
+      })
+      const text = i => ['#' + (start + i + 1), acpTime(points[i].time, true),
+        cache ? acpFmtPct(points[i].hitPct) : acpExact(points[i].tokens) + ' Token', ...labels(i)].join(' · ')
+      function move(e) {
+        const box = e.currentTarget.getBoundingClientRect()
+        const i = Math.round(Math.max(0, Math.min(1, (e.clientX - box.left) / box.width)) * last)
+        if (points[i]) setHover(points[i].seq)
+      }
+      function keydown(e) {
+        if (e.key === 'Escape') return setHover(null)
+        if (e.key === 'Enter' && index >= 0 && events(index).length && e.target === e.currentTarget) return inspect(start + index)
+        if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return
+        e.preventDefault()
+        const next = e.key === 'Home' ? 0 : e.key === 'End' ? last : Math.max(0, Math.min(last, index + (e.key === 'ArrowLeft' ? -1 : 1)))
+        setHover(points[next].seq)
+      }
+      const divisions = Math.min(4, last)
+      const ticks = Array.from(new Set(Array.from({ length: divisions + 1 }, (_, i) => divisions ? Math.round(last * i / divisions) : 0)))
+      return h('div', {
+        ref: boxRef, className: 'acp-plot' + (cache ? ' acp-plot-cache' : rail.length ? ' acp-plot-rail' : ''),
+        style: markers.length ? { marginTop: 14 + 21 * Math.max(1, slots.filter(Boolean).length) } : undefined,
+        tabIndex: 0, role: 'group',
+        'aria-label': t(cache ? 'dashChartCacheTitle' : 'dashChartTitle'), onKeyDown: keydown,
+        onPointerMove: move, onPointerDown: move, onPointerLeave: () => setHover(null),
+        onFocus: e => { if (e.target === e.currentTarget) setHover(points[last].seq) }, onBlur: () => setHover(null),
+      },
+      (cache ? [0, 2, 4] : [0, 1, 2, 3, 4]).map(n =>
+        h('div', { className: 'acp-grid', key: n, style: { bottom: n * 25 + '%' } },
+          h('span', { className: 'acp-y' }, cache ? n * 25 + '%' : acpFmtTokens(n * ceiling / 4)))),
+      h('svg', { viewBox: '0 0 1000 100', preserveAspectRatio: 'none', 'aria-hidden': true },
+        h('defs', null, h('linearGradient', { id: 'fill-' + uid, x1: '0', x2: '0', y1: '0', y2: '1' },
+          h('stop', { offset: '0%', stopColor: color, stopOpacity: .21 }),
+          h('stop', { offset: '100%', stopColor: color, stopOpacity: .015 }))),
+        h('path', { d: path + 'L1000 100H0Z', fill: last ? 'url(#fill-' + uid + ')' : 'none' }),
+        refs.map(ref => line(ref.key, acpSteps(points, ref.key, ceiling, x, y), ref.color, 1.6, ref.dash)),
+        guides.map(g => line(g.key, 'M0 ' + y(g.value) + 'H1000', g.color, 1.3, g.dash || '3 5')),
+        markers.map(({ point, i, color }) => h('path', {
+          key: 'event' + point.seq, className: 'acp-event-line', d: 'M' + x(i) + ' 0V100',
+          stroke: color, strokeWidth: 1.4, strokeOpacity: .78, strokeDasharray: '3 4', vectorEffect: 'non-scaling-stroke',
+        })),
+        line('usage', path, color, cache ? 1.7 : 2.35)),
+      ticks.map((i, n) => h('span', { key: 'tick' + i, className: 'acp-tick' + (n % 2 && i !== last ? ' acp-compact-hide' : ''),
+        style: { left: x(i) / 10 + '%', transform: !last ? undefined : i === 0 ? 'none' : i === last ? 'translateX(-100%)' : undefined } },
+        acpTime(points[i].time))),
+      h('span', { className: 'acp-point', style: { ...pos(last), background: color } }),
+      rail.length > 0 && h('div', { className: 'acp-axis' },
+        h('svg', { viewBox: '0 0 20 100', preserveAspectRatio: 'none', 'aria-hidden': true },
+          rail.map(g => line(g.key, 'M0 ' + g.y + 'H3L16 ' + g.top + 'H20', g.color, 1.2))),
+        rail.map(acpRailLabel)),
+      markers.map(({ point, i, color, title, lane, px, families }) => {
+        const click = () => { setHover(null); inspect(start + i) }
+        return h(React.Fragment, { key: point.seq },
+          h('span', { className: 'acp-hit', style: { left: pos(i).left }, 'aria-hidden': true, onClick: click }),
+          lane >= 0 && h('button', { className: 'acp-number-tag', type: 'button', tabIndex: -1,
+            'aria-label': t('dashInspect') + ' ' + text(i), onClick: click,
+            style: { color, left: px / box.width * 100 + '%', bottom: 'calc(100% + ' + (5 + lane * 21) + 'px)' } }, title),
+          h('button', { className: 'acp-mark', style: pos(i), type: 'button',
+            'aria-label': t('dashInspect') + ' ' + text(i), onFocus: () => setHover(point.seq),
+            onClick: click }, families.map(acpGlyph)))
+      }),
+      active && h('div', { className: 'acp-cursor', style: { left: pos(index).left } }),
+      active && h('span', { className: 'acp-point', style: { ...pos(index), background: color } }),
+      active && h('div', { className: 'acp-tip', role: 'status',
+        style: { [x(index) > 500 ? 'right' : 'left']: 'max(0px,min(calc(100% - 220px), calc(' + (Math.min(x(index), 1000 - x(index)) / 10) + '% + 14px)))' } },
+        h('div', { className: 'acp-line acp-sub' }, '#' + requestNo(index) + ' · ' + acpTime(active.time, true), active.model),
+        [[t('dashInput'), acpExact(active.tokens)], ...(cache ? [] : [
+          [t('dashModelWindow'), acpExact(active.modelWindow)], [t('dashNativeLine'), acpNativeLabel(active, t)]]),
+          [t('dashCardCache'), acpFmtPct(active.hitPct)]].map(([label, value]) =>
+          h('div', { key: label, className: 'acp-line' }, label, h('b', null, value))),
+        labels(index).map((label, i) => h('div', { key: label, className: 'acp-line' },
+          h('b', { style: { color: acpSource(events(index)[i].source, t).color } }, label)))),
+      )
+    }
+
+    function AcpTrend({ sess, operations, t, inspect }) {
+      const h = React.createElement
+      const [range, setRange] = React.useState(120)
+      const [fit, setFit] = React.useState(false)
+      const [showGuides, setGuides] = React.useState(true)
+      const [hidden, setHidden] = React.useState({})
+      const [details, setDetails] = React.useState(false)
+      const { timeline = [], pressure, stats = {} } = sess
+      const points = timeline.slice(-range)
+      if (!points.length) return h('section', { className: 'acp-panel' },
+        h('h2', null, t('dashChartTitle')), h('div', { className: 'acp-empty' }, t('dashChartEmpty')))
+      const total = sess.totalPoints || timeline.length
+      const start = total - points.length
+      const groups = new Map()
+      const plotted = operations.filter(op => op.afterRequest >= start && op.afterRequest < total && op.afterTokens != null)
+      for (const group of plotted) {
+        if (!groups.has(group.afterRequest)) groups.set(group.afterRequest, [])
+        groups.get(group.afterRequest).push(group)
+      }
+      const win = (pressure || sess.manualGuides)?.window
+      const plan = (pressure || sess.manualGuides)?.thresholds
+      const reminders = plan && win ? [
+        ['dashThresholdMin', plan.minPct, 'var(--acp-tool)'], ['dashThresholdMax', plan.maxPct, 'var(--acp-budget)'],
+        ['dashThresholdEmergency', plan.emergencyPct, 'var(--acp-error)'],
+      ].filter(([, ratio]) => Number.isFinite(ratio)).map(([key, ratio, color]) => {
+        const pct = Number((ratio * 100).toFixed(2)) + '%'
+        const label = t(key) + ' ' + pct
+        return { key, label, short: label, value: Math.round(ratio * win.limit), color }
+      }) : []
+      const guides = showGuides && win ? [...reminders, { key: 'budget', label: t('dashBudgetLine'), short: t('dashBudgetShort'),
+        value: win.limit, color: 'var(--acp-muted)', dash: '8 4' }] : []
+      const estimated = points.some(p => p.nativeStatus === 'estimated') ? ' · ' + t('dashEst') : ''
+      const refs = [
+        { key: 'modelWindow', label: t('dashModelWindow'), short: t('dashModelShort'), color: 'var(--acp-window)', dash: '2 5' },
+        { key: 'nativeThreshold', label: t('dashNativeLine') + estimated,
+          short: t('dashNativeShort') + (estimated ? '*' : ''), color: 'var(--acp-native)', dash: '6 5' },
+      ].filter(ref => points.some(p => acpPositive(p[ref.key])))
+      const visible = refs.filter(ref => !hidden[ref.key])
+      const peak = Math.max(...points.map(p => p.tokens))
+      // A manual ACP budget can be many times the window. Keep the chart
+      // legible and list higher levels separately until full scale is chosen.
+      const span = Math.max(peak, ...visible.map(ref => acpPositive(points.at(-1)[ref.key])))
+      const focusMax = acpCeiling(Math.max(span, ...guides.filter(g => g.value <= 1.35 * span).map(g => g.value)))
+      const historicMax = Math.max(...visible.flatMap(ref => points.map(p => acpPositive(p[ref.key]))))
+      const max = Math.max(focusMax, historicMax, ...guides.map(g => g.value))
+      const ceiling = fit && max > focusMax ? acpCeiling(max) : focusMax
+      const above = guides.filter(g => g.value > ceiling).sort((a, b) => b.value - a.value)
+      const counts = acpCounts(plotted)
+      const sources = i => (groups.get(start + i) || []).map(row => acpSource(row.source, t).label + ' × ' + row.rows.length).join(' · ')
+      const stat = (key, value, hint) => h('span', { className: 'acp-stat', title: hint }, t(key), h('b', null, value))
       return h('section', { className: 'acp-panel' },
         h('div', { className: 'acp-panel-head' },
-          h('h2', null, t('dashHistory') + ' · ' + t('dashHistoryCount').replace('{n}', acpExact(rows.length))),
-          h('div', { className: 'acp-legend' }, Object.keys(totals).map(function (family) {
-            return totals[family] ? acpSourceKey(family, t, totals[family]) : null
-          })),
-        ),
-        rows.length ? h('div', { className: 'acp-sub' }, t('dashHistoryNote')) : null,
-        rows.length ? acpDataTable(t('dashHistory'), columns, rows.slice(start, end).reverse().map(function (row) {
-          var before = row.beforeTokens == null ? '—' : '#' + row.afterRequest
-          var after = row.afterTokens == null ? '—' : '#' + (row.afterRequest + 1)
-          return h('tr', { key: row.seq },
-            h('th', { scope: 'row' }, String(row.seq)),
-            h('td', null, row.time > 0 ? new Date(row.time).toLocaleString() : '—'),
-            h('td', null, acpSourceKey(row.source, t)),
-            h('td', null, before + ' → ' + after),
-            h('td', null, acpExact(row.beforeTokens) + ' → ' + acpExact(row.afterTokens)),
-          )
-        }), 'page-' + older[0]) : h('div', { className: 'acp-empty' }, t('dashHistoryEmpty')),
-        rows.length > pageSize ? h('div', { className: 'acp-pages' },
-          h('span', { 'aria-live': 'polite' }, (rows.length - end + 1) + '–' + (rows.length - start) + ' / ' + rows.length),
-          h('button', { className: 'acp-btn', type: 'button', disabled: end === rows.length, onClick: function () {
-            older[1](end + pageSize >= rows.length ? null : end + pageSize)
-          } }, t('dashNewer')),
-          h('button', { className: 'acp-btn', type: 'button', disabled: start === 0, onClick: function () { older[1](start) } }, t('dashOlder')),
-        ) : null,
-      )
-    }
-
-    function acpClock(ms) {
-      if (typeof ms !== 'number' || !isFinite(ms) || ms <= 0) return '—'
-      try {
-        return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      } catch (err) {
-        return '—'
-      }
-    }
-
-    function AcpLineChart(props) {
-      var h = React.createElement
-      var t = props.t
-      var pts = Array.isArray(props.points) ? props.points : []
-      var valueKey = props.valueKey
-      if (pts.length === 0) return h('div', { className: 'acp-chart-empty' }, props.emptyText || '—')
-      var isCache = props.kind === 'cache'
-      var W = 760
-      var H = 238
-      var padL = 54
-      var padR = 14
-      var padT = isCache ? 18 : 30
-      var padB = 26
-      var plotW = W - padL - padR
-      var plotH = H - padT - padB
-      var n = pts.length
-      var maxVal = 0
-      var maxWindow = 0
-      var i
-      for (i = 0; i < n; i += 1) {
-        var candidate = pts[i][valueKey]
-        if (typeof candidate === 'number' && isFinite(candidate) && candidate > maxVal) maxVal = candidate
-        maxWindow = Math.max(maxWindow, acpPositive(pts[i].modelWindow))
-      }
-      var limit = !isCache && typeof props.limit === 'number' && isFinite(props.limit) && props.limit > 0 ? props.limit : 0
-      // A manual ACP budget can be several times the model's actual capacity.
-      var yMax = isCache ? 100 : Math.max(maxWindow || limit, maxVal * 1.06, 1)
-      var xOf = function (idx) { return padL + (n <= 1 ? plotW / 2 : (idx / (n - 1)) * plotW) }
-      var yOf = function (value) {
-        var clamped = Math.max(0, Math.min(yMax, value))
-        return padT + plotH * (1 - clamped / yMax)
-      }
-      var nodes = []
-      var ticks = 4
-      for (i = 0; i <= ticks; i += 1) {
-        var frac = i / ticks
-        var tickVal = yMax * frac
-        var ty = yOf(tickVal)
-        nodes.push(h('line', {
-          key: 'grid-' + i, x1: padL, x2: W - padR, y1: ty, y2: ty,
-          stroke: 'currentColor', strokeOpacity: i === 0 ? 0.25 : 0.11, strokeWidth: 1,
-        }))
-        nodes.push(h('text', {
-          key: 'grid-label-' + i, x: padL - 8, y: ty + 3, textAnchor: 'end',
-          fontSize: 10, fill: 'currentColor', fillOpacity: 0.62,
-        }, isCache ? Math.round(tickVal) + '%' : acpFmtTokens(tickVal)))
-      }
-      var legend = []
-      function lineKey(key, label, color, style) {
-        legend.push(h('span', { className: 'acp-legend-item', key: key },
-          h('span', { className: 'acp-line-key', style: { borderTopColor: color, borderTopStyle: style }, 'aria-hidden': true }), label,
-        ))
-      }
-      var sharedBudget = false
-      function referenceLine(field, label, color, dashed) {
-        // Extend each run to the midpoints between requests. Never connect a
-        // missing window across a model switch, or draw an interpolated slope.
-        var path = ''
-        for (var start = 0; start < n;) {
-          var value = pts[start][field]
-          var end = start + 1
-          while (end < n && pts[end][field] === value) end += 1
-          if (acpPositive(value)) {
-            var x1 = start === 0 ? padL : xOf(start - 0.5)
-            var x2 = end === n ? W - padR : xOf(end - 0.5)
-            path += 'M' + x1 + ' ' + yOf(value) + 'H' + x2
-          }
-          start = end
-        }
-        if (!path) return
-        var firstValue = pts[0][field]
-        if (pts.every(function (point) { return point[field] === firstValue })) {
-          if (firstValue === limit) {
-            label += ' / ' + t('dashBudgetLine')
-            sharedBudget = true
-          }
-          label += ' ' + acpExact(firstValue)
-        }
-        if (field === 'nativeThreshold' && pts.some(function (p) { return p.nativeStatus === 'estimated' })) {
-          label += ' · ' + t('dashEstimated')
-        }
-        lineKey(field, label, color, dashed ? 'dashed' : 'solid')
-        nodes.push(h('path', { key: field, d: path, fill: 'none', stroke: color, strokeWidth: dashed ? 2 : 1.4,
-          strokeDasharray: dashed ? '8 4' : undefined }, h('title', null, label)))
-      }
-      if (!isCache) {
-        lineKey('input', t('dashInput'), props.color, 'solid')
-        referenceLine('modelWindow', t('dashModelWindow'), 'currentColor', false)
-        referenceLine('nativeThreshold', t('dashNativeLine'), 'var(--acp-native)', true)
-        if (limit > 0 && limit <= yMax && !sharedBudget) {
-          lineKey('budget', t('dashBudgetLine') + ' ' + acpExact(limit), 'currentColor', 'dotted')
-          nodes.push(h('line', { key: 'budget', x1: padL, x2: W - padR, y1: yOf(limit), y2: yOf(limit),
-            stroke: 'currentColor', strokeOpacity: 0.65, strokeWidth: 1.5, strokeDasharray: '2 4' }))
-        }
-      }
-      var reminders = []
-      if (!isCache && Array.isArray(props.thresholds)) {
-        for (i = 0; i < props.thresholds.length; i += 1) {
-          var th = props.thresholds[i]
-          if (!th || typeof th.pct !== 'number' || !isFinite(th.pct) || th.pct <= 0 || limit <= 0) continue
-          var thVal = th.pct * limit
-          var above = thVal > yMax
-          reminders.push(h('span', { className: 'acp-legend-item', key: th.label },
-            above ? null : h('span', { className: 'acp-line-key', style: { borderTopColor: th.color, borderTopStyle: 'dotted' }, 'aria-hidden': true }),
-            th.label + ' ' + acpFmtPct(th.pct * 100, 0) + ' · ' + acpExact(thVal) + (above ? ' (' + t('dashAboveChart') + ')' : ''),
-          ))
-          if (above) continue
-          var thY = yOf(thVal)
-          nodes.push(h('line', {
-            key: 'threshold-' + i, x1: padL, x2: W - padR, y1: thY, y2: thY,
-            stroke: th.color, strokeOpacity: 0.7, strokeWidth: 1, strokeDasharray: '2 4',
-          }))
-        }
-      }
-      if (!isCache && Array.isArray(props.compactions)) {
-        var shown = new Set()
-        for (i = 0; i < props.compactions.length; i += 1) {
-          var mark = props.compactions[i]
-          if (!mark || typeof mark.atPoint !== 'number') continue
-          var markIdx = Math.round(mark.atPoint)
-          if (markIdx < 0 || markIdx >= n) continue
-          var mx = xOf(markIdx)
-          var info = acpSource(mark.source, t)
-          var family = info.family
-          if (!shown.has(family)) legend.push(acpSourceKey(family, t))
-          shown.add(family)
-          var my = family === 'dsh' ? 5 : family === 'acp' ? 14 : 23
-          var shape = family === 'acp' ? h('circle', { r: 3.5 })
-            : h('rect', { x: -3, y: -3, width: 6, height: 6, transform: family === 'dsh' ? 'rotate(45)' : undefined })
-          nodes.push(h('g', { key: 'compaction-' + i, fill: info.color, transform: 'translate(' + mx + ' ' + my + ')' },
-            h('title', null, info.label + ' · ' + t('dashHistoryCount').replace('{n}', String(mark.count || 1)) + ' · seq ' + mark.seq),
-            h('line', { y1: padT - my, y2: padT + plotH - my, stroke: info.color, strokeOpacity: 0.65,
-              strokeWidth: 1.25, strokeDasharray: family === 'dsh' ? '6 3' : '2 3' }), shape,
-          ))
-        }
-      }
-      var lineD = ''
-      for (i = 0; i < n; i += 1) {
-        var val = pts[i][valueKey]
-        if (typeof val !== 'number' || !isFinite(val)) val = 0
-        lineD += (i === 0 ? 'M' : 'L') + xOf(i).toFixed(1) + ' ' + yOf(val).toFixed(1) + ' '
-      }
-      var baselineY = yOf(0)
-      var areaD = lineD + 'L ' + xOf(n - 1).toFixed(1) + ' ' + baselineY.toFixed(1) + ' L ' + xOf(0).toFixed(1) + ' ' + baselineY.toFixed(1) + ' Z'
-      nodes.push(h('path', { key: 'area', d: areaD, fill: props.color, fillOpacity: 0.1, stroke: 'none', pointerEvents: 'none' }))
-      nodes.push(h('path', {
-        key: 'line', d: lineD, fill: 'none', stroke: props.color,
-        strokeWidth: 2, strokeLinejoin: 'round', strokeLinecap: 'round',
-      }))
-      for (i = 0; i < n; i += 1) {
-        var pointVal = pts[i][valueKey]
-        if (typeof pointVal !== 'number' || !isFinite(pointVal)) pointVal = 0
-        var tip = typeof props.tooltip === 'function' ? props.tooltip(pts[i], i) : ''
-        nodes.push(h('circle', {
-          key: 'dot-' + i, cx: xOf(i), cy: yOf(pointVal),
-          r: i === n - 1 ? 3.3 : 2.1, fill: props.color, stroke: 'none',
-        }, h('title', null, tip)))
-      }
-      var first = pts[0]
-      var last = pts[n - 1]
-      nodes.push(h('text', {
-        key: 'x-first', x: xOf(0), y: H - 7, textAnchor: n > 1 ? 'start' : 'middle',
-        fontSize: 10, fill: 'currentColor', fillOpacity: 0.55,
-      }, acpClock(first && first.time)))
-      if (n > 1) {
-        nodes.push(h('text', {
-          key: 'x-last', x: xOf(n - 1), y: H - 7, textAnchor: 'end',
-          fontSize: 10, fill: 'currentColor', fillOpacity: 0.55,
-        }, acpClock(last && last.time)))
-      }
-      if (n > 2) {
-        var midIdx = Math.floor((n - 1) / 2)
-        nodes.push(h('text', {
-          key: 'x-mid', x: xOf(midIdx), y: H - 7, textAnchor: 'middle',
-          fontSize: 10, fill: 'currentColor', fillOpacity: 0.55,
-        }, acpClock(pts[midIdx] && pts[midIdx].time)))
-      }
-      return h('div', { className: 'acp-chart' },
-        legend.length ? h('div', { className: 'acp-legend' }, legend) : null,
-        h('div', { className: 'acp-chart-scroll', role: 'region', tabIndex: 0, 'aria-label': props.ariaLabel },
-          h('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': props.ariaLabel }, nodes)),
-        reminders.length ? h('div', { className: 'acp-legend' }, h('strong', null, t('dashAcpReference')), reminders) : null,
-      )
+          h('div', { className: 'acp-line' }, h('h2', null, t('dashChartTitle')),
+            h('span', { className: 'acp-sub' }, t(start ? 'dashSubset' : 'dashChartNote').replace('{n}', points.length).replace('{total}', acpExact(total)) + ' · Token')),
+          timeline.length > 30 && acpOptions(t('dashRange'), [30, 60, 120].filter(n => n === 30 || n === 120 || timeline.length > 60)
+            .map(n => [n, t('dashRecent').replace('{n}', Math.min(n, timeline.length))]), range, setRange)),
+        h('div', { className: 'acp-legend' },
+          h('span', { className: 'acp-legend-item' }, h('i', { className: 'acp-line-key', style: { borderColor: 'var(--acp-input)' } }), t('dashInput')),
+          refs.map(ref => h('button', { type: 'button', key: ref.key, className: 'acp-toggle', 'aria-pressed': !hidden[ref.key],
+            onClick: () => setHidden({ ...hidden, [ref.key]: !hidden[ref.key] }) },
+            h('i', { className: 'acp-line-key', style: { borderColor: ref.color, borderTopStyle: ref.key === 'modelWindow' ? 'dotted' : 'dashed' } }), ref.label)),
+          win && h('button', { type: 'button', className: 'acp-toggle', 'aria-pressed': showGuides, onClick: () => setGuides(!showGuides) },
+            h('span', { className: 'acp-check', 'aria-hidden': true }, showGuides && '✓'), t('dashAcpReference'))),
+        h('div', { className: 'acp-plotted' },
+          h('strong', null, t(counts.unresolved ? 'dashGraphConfirmed' : 'dashGraphOps').replace('{n}', counts.all)),
+          ['acp', 'dsh', 'unknown'].filter(f => counts[f]).map(f =>
+            h('span', { className: 'acp-legend-item', key: f },
+              acpGlyph(f), acpSource(f, t).label + ' ' + t('dashOpCount').replace('{n}', counts[f]))),
+          counts.unresolved > 0 && h('span', null, t('dashUnconfirmed').replace('{n}', counts.unresolved)),
+          groups.size > 0 && h('span', { className: 'acp-sub' }, t('dashMarkHint'))),
+        above.length > 0 && h('div', { className: 'acp-above', title: t('dashAboveHint') },
+          h('div', { className: 'acp-line' }, h('span', null, t('dashAbove')),
+            h('button', { type: 'button', className: 'acp-link', onClick: () => setFit(true) }, t('dashScaleAll'))),
+          h('div', null, above.map(g => h('div', { key: g.key, className: 'acp-outside', style: { color: g.color } },
+            h('i', { className: 'acp-line-key' }), acpRailLabel(g))))),
+        h(AcpPlot, { t, points, start, groups, ceiling, guides: guides.filter(g => g.value <= ceiling), refs: visible, inspect }),
+        h('div', { className: 'acp-stats' },
+          stat('dashPeak', acpExact(peak), t('dashSessionPeak').replace('{n}', acpExact(stats.peakTokens))), stat('dashLatest', acpExact(points.at(-1).tokens)),
+          stat('dashActiveCount', acpExact(stats.activeBlocks)),
+          stat('dashCardCache', acpFmtPct(stats.latestHitPct), t('dashCacheNote').replace('{avg}', acpFmtPct(stats.avgHitPct)))),
+        max > focusMax && !above.length && h('div', { className: 'acp-line acp-sub' },
+          !fit && t('dashOffscale'), h('button', { className: 'acp-link', type: 'button', onClick: () => setFit(!fit) }, t(fit ? 'dashScaleFocus' : 'dashScaleAll'))),
+        acpLatest(operations.at(-1), t, inspect),
+        h('details', { onToggle: e => setDetails(e.currentTarget.open) }, h('summary', null, t('dashDetails')),
+          h('div', { className: 'acp-sub', style: { marginBottom: 10 } }, t('dashNativeNote'), win?.source === 'explicit' && ' ' + t('dashManualHint')),
+          details && acpDataTable(t('dashViewRequests'),
+            ['dashRequestIndex', 'dashTime', 'dashModel', 'dashInput', 'dashModelWindow', 'dashNativeLine', 'dashBeforeRequest'].map(k => t(k)),
+            points.map((p, i) => h('tr', { key: p.seq }, h('th', { scope: 'row' }, '#' + (start + i + 1)),
+              h('td', null, acpTime(p.time, true)), h('td', null, p.model || '—'), h('td', null, acpExact(p.tokens)),
+              h('td', null, acpExact(p.modelWindow)), h('td', null, acpNativeLabel(p, t)), h('td', null, sources(i) || '—'))), 'requests')))
     }
 
     function AcpContextDashboard(props) {
@@ -1743,6 +2417,7 @@ window.__ModuleLoader__.load({
       var t = props.t
       var request = props.request
       var fixedSessionId = props.sessionId || null
+      const [focus, setFocus] = React.useState(null)
       var dataState = React.useState(null)
       var data = dataState[0]
       var setData = dataState[1]
@@ -1802,24 +2477,25 @@ window.__ModuleLoader__.load({
       var selector = !fixedSessionId && sessions.length > 0
         ? h('select', {
             className: 'acp-select', value: activeId, 'aria-label': t('dashSession'),
-            onChange: function (event) { setSelectedId(event.target.value) },
+            onChange: function (event) { setFocus(null); setSelectedId(event.target.value) },
           }, sessions.map(function (entry) {
             return h('option', { key: entry.id, value: entry.id }, entry.title || String(entry.id).slice(0, 8))
           }))
         : null
+      const header = data?.session?.id === activeId ? data.session.limits : null
       var root = [
         h('style', { key: 'acp-style' }, ACP_DASH_CSS),
         h('div', { className: 'acp-dash-top', key: 'top' },
-          h('div', null,
-            h('h1', null, t('dashTitle')),
-            h('div', { className: 'acp-sub' }, t('dashSub')),
-          ),
-          h('div', { className: 'acp-dash-actions' }, selector,
-            h('button', {
-              className: 'acp-btn', type: 'button', disabled: busy, onClick: reload,
-            }, busy ? t('dashLoading') : t('dashRefresh')),
-          ),
-        ),
+          h('div', { className: 'acp-line' }, h('h1', null, t('dashTitle')),
+            header?.model && h('span', { className: 'acp-sub acp-route', title: header.model }, header.model)),
+          h('div', { className: 'acp-line' }, selector,
+            data?.generatedAt && h('span', { className: 'acp-sub acp-compact-hide' },
+              t('dashUpdated').replace('{time}', acpTime(data.generatedAt, true))),
+            h('button', { className: 'acp-btn', type: 'button', disabled: busy, onClick: reload },
+              h('svg', { viewBox: '0 0 24 24', width: 14, height: 14, fill: 'none', stroke: 'currentColor', strokeWidth: 2,
+                strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+                h('path', { d: 'M20 10a8 8 0 1 0-2 8M20 4v6h-6' })),
+              busy ? t('dashLoading') : t('dashRefresh')))),
       ]
 
       if (error) {
@@ -1838,148 +2514,35 @@ window.__ModuleLoader__.load({
         root.push(h('div', { className: 'acp-empty', key: 'no-sessions' }, t(notice)))
         return h('div', { className: 'acp-dash' }, root)
       }
-      var pressure = sess.pressure || null
-      var win = pressure && pressure.window ? pressure.window : null
-      var limits = sess.limits || {}
-      var breakdown = sess.breakdown || null
-      var stats = sess.stats || {}
-      var timeline = Array.isArray(sess.timeline) ? sess.timeline : []
-      var compactions = Array.isArray(sess.compactions) ? sess.compactions : []
-      var blocks = Array.isArray(sess.blocks) ? sess.blocks : []
-      var latestHit = typeof stats.latestHitPct === 'number' && isFinite(stats.latestHitPct) ? stats.latestHitPct : null
-      var avgHit = typeof stats.avgHitPct === 'number' && isFinite(stats.avgHitPct) ? stats.avgHitPct : null
-
-      if (!sess.available) {
-        root.push(h('div', { className: 'acp-notice', key: 'no-agent' }, h('span', null, t('dashNoAgent'))))
+      const { breakdown, stats = {}, timeline = [], blocks = [], pressure, limits } = sess
+      const win = (pressure || sess.manualGuides)?.window
+      if (!sess.available) root.push(h('div', { className: 'acp-notice', key: 'no-agent' }, t('dashNoAgent')))
+      const legacy = !limits || !Array.isArray(sess.history)
+      if (legacy) root.push(h('div', { className: 'acp-notice', role: 'status', key: 'legacy' }, t('dashHistoryLegacy')))
+      root.push(acpOverview(sess, t))
+      const firstReminder = Math.round(win?.limit * (pressure || sess.manualGuides)?.thresholds?.minPct)
+      const earlier = limits?.nativeStatus === 'current' && limits.nativeThreshold && firstReminder > limits.nativeThreshold
+      if (earlier || (win?.source === 'explicit' && limits?.modelWindow && win.limit > limits.modelWindow)) {
+        root.push(h('div', { className: 'acp-advice', key: 'advice' },
+          h('svg', { width: 14, height: 14, viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'aria-hidden': true },
+            h('circle', { cx: 8, cy: 8, r: 6.5 }), h('path', { strokeWidth: 1.6, d: 'M8 7v5M8 4v1.5' })),
+          earlier ? t('dashEarlier').replace('{n}', acpExact(firstReminder - limits.nativeThreshold))
+            : t('dashCardWindow') + ' ' + t('dashBudgetOver').replace('{n}', acpExact(win.limit - limits.modelWindow)) + ' · ' + t('dashManualHint')))
       }
-
-      var cards = []
-      cards.push(h('div', { className: 'acp-card', key: 'card-context' },
-        h('div', { className: 'acp-label' }, t('dashCardContext')),
-        h('div', { className: 'acp-value' }, pressure ? acpExact(pressure.tokens) : '—'),
-        h('div', { className: 'acp-note' }, pressure && win
-          ? t('dashUsed').replace('{pct}', acpFmtPct(pressure.usagePct)) : null),
-        pressure && win
-          ? h('div', { className: 'acp-progress' },
-              h('span', { style: { width: Math.max(0, Math.min(100, pressure.usagePct == null ? 0 : pressure.usagePct)) + '%' } }),
-            )
-          : null,
-      ))
-      cards.push(h('div', { className: 'acp-card', key: 'card-model' },
-        h('div', { className: 'acp-label' }, t('dashModelWindow')),
-        h('div', { className: 'acp-value' }, limits.modelWindow == null ? t('dashUnknown') : acpExact(limits.modelWindow)),
-        h('div', { className: 'acp-note' }, t('dashNativeLine') + ' ', h('strong', null, acpNativeLabel(limits, t))),
-      ))
-      cards.push(h('div', { className: 'acp-card', key: 'card-window' },
-        h('div', { className: 'acp-label' }, t('dashCardWindow')),
-        h('div', { className: 'acp-value' }, win ? acpExact(win.limit) : '—'),
-        h('div', { className: 'acp-note' }, !win ? null : win.source === 'explicit' ? t('dashManual')
-          : win.source === 'default' ? t('dashFallback')
-          : t('dashWindowNote').replace('{raw}', acpExact(win.rawLimit)).replace('{reserved}', acpExact(win.outputReserved))),
-      ))
-      cards.push(h('div', { className: 'acp-card', key: 'card-blocks' },
-        h('div', { className: 'acp-label' }, t('dashCardBlock')),
-        h('div', { className: 'acp-value' }, String(stats.activeBlocks == null ? blocks.length : stats.activeBlocks)),
-        h('div', { className: 'acp-note' }, t('dashCardSaved') + ' ' + acpFmtTokens(stats.savedTokens || 0) + ' · ' + t('dashSavedNote')),
-      ))
-      var totalSaved = acpPositive(stats.totalSavedTokens)
-      var foldCount = typeof stats.foldCount === 'number' && isFinite(stats.foldCount) ? stats.foldCount : 0
-      var totalSavedNote
-      if (foldCount === 0 && totalSaved === 0) {
-        totalSavedNote = t('dashTotalSavedEmpty')
-      } else if (pressure && pressure.tokens > 0) {
-        var savedPct = totalSaved / (pressure.tokens + totalSaved) * 100
-        totalSavedNote = t('dashTotalSavedNote').replace('{n}', String(foldCount)).replace('{pct}', acpFmtPct(savedPct))
-      } else {
-        totalSavedNote = t('dashTotalSavedNoPct').replace('{n}', String(foldCount))
-      }
-      cards.push(h('div', { className: 'acp-card acp-card-saved', key: 'card-total-saved', title: t('dashTotalSavedHint') },
-        h('div', { className: 'acp-label' }, t('dashCardTotalSaved')),
-        h('div', { className: 'acp-value' }, acpFmtTokens(totalSaved)),
-        h('div', { className: 'acp-note' }, totalSavedNote),
-      ))
-      cards.push(h('div', { className: 'acp-card', key: 'card-cache' },
-        h('div', { className: 'acp-label' }, t('dashCardCache')),
-        h('div', { className: 'acp-value' }, latestHit == null ? '—' : latestHit.toFixed(1) + '%'),
-        h('div', { className: 'acp-note' }, t('dashCacheNote').replace('{avg}', avgHit == null ? '—' : avgHit.toFixed(1) + '%')),
-      ))
-      root.push(h('div', { className: 'acp-cards', key: 'cards' }, cards))
-
-      var thresholds = []
-      if (pressure && pressure.thresholds && win) {
-        thresholds = [
-          { pct: pressure.thresholds.minPct, label: t('dashThresholdMin'), color: 'var(--acp-tool)' },
-          { pct: pressure.thresholds.maxPct, label: t('dashThresholdMax'), color: 'var(--acp-native)' },
-          { pct: pressure.thresholds.emergencyPct, label: t('dashThresholdEmergency'), color: 'var(--dsw-alias-state-error-primary,currentColor)' },
-        ]
-      }
-      if (timeline.length > 0) {
-        var lastPoint = timeline[timeline.length - 1]
-        var firstRequest = (sess.totalPoints || timeline.length) - timeline.length + 1
-        var sources = timeline.map(function () { return [] })
-        compactions.forEach(function (mark) {
-          if (sources[mark.atPoint]) sources[mark.atPoint].push(acpSource(mark.source, t).label + ' × ' + (mark.count || 1))
-        })
-        root.push(h('section', { className: 'acp-panel', key: 'chart-context' },
-          h('div', { className: 'acp-panel-head' },
-            h('h2', null, t('dashChartTitle')),
-            h('span', { className: 'acp-sub' }, t('dashChartNote').replace('{n}', String(timeline.length))),
-          ),
-          h(AcpLineChart, {
-            t: t, points: timeline, valueKey: 'tokens', kind: 'context',
-            limit: win ? win.limit : 0, thresholds: thresholds, compactions: compactions,
-            color: 'var(--acp-input)',
-            ariaLabel: t('dashChartTitle'),
-            tooltip: function (point, i) {
-              return '#' + (firstRequest + i) + ' · ' + acpClock(point.time) + ' · ' + t('dashInput') + ' ' + acpExact(point.tokens)
-                + (point.hitPct == null ? '' : ' · ' + t('dashCardCache') + ' ' + point.hitPct.toFixed(1) + '%')
-                + '\n' + t('dashModelWindow') + ' ' + acpExact(point.modelWindow) + ' · ' + t('dashNativeLine') + ' ' + acpNativeLabel(point, t)
-                + (sources[i].length ? '\n' + sources[i].join(' · ') : '')
-            },
-          }),
-          h('div', { className: 'acp-chart-meta' },
-            t('dashChartFooter')
-              .replace('{n}', String(sess.totalPoints || timeline.length))
-              .replace('{peak}', acpExact(stats.peakTokens))
-              .replace('{latest}', acpExact(lastPoint.tokens))
-              .replace('{saved}', acpFmtTokens(totalSaved)),
-          ),
-          h('div', { className: 'acp-sub' }, t('dashNativeNote')),
-          h('details', null, h('summary', null, t('dashViewRequests')),
-            acpDataTable(t('dashViewRequests'), ['dashRequestIndex', 'dashTime', 'dashInput', 'dashModelWindow', 'dashNativeLine', 'dashBeforeRequest'].map(function (key) { return t(key) }),
-              timeline.map(function (point, i) {
-                return h('tr', { key: point.seq }, h('th', { scope: 'row' }, '#' + (firstRequest + i)),
-                  h('td', null, acpClock(point.time)), h('td', null, acpExact(point.tokens)), h('td', null, acpExact(point.modelWindow)),
-                  h('td', null, acpNativeLabel(point, t)), h('td', null, sources[i].join(' · ') || '—'))
-              }), 'requests'),
-          ),
-        ))
-      } else {
-        root.push(h('section', { className: 'acp-panel', key: 'chart-context' },
-          h('div', { className: 'acp-panel-head' }, h('h2', null, t('dashChartTitle'))),
-          h('div', { className: 'acp-chart-empty' }, t('dashChartEmpty')),
-        ))
-      }
-      root.push(Array.isArray(sess.history)
-        ? h(AcpCompactionHistory, { key: 'history-' + sess.id, history: sess.history, t: t })
-        : h('div', { className: 'acp-notice', key: 'history-legacy' }, t('dashHistoryLegacy')))
-      var cachePoints = timeline.filter(function (point) {
-        return typeof point.hitPct === 'number' && isFinite(point.hitPct)
-      })
-      if (cachePoints.length > 0) {
-        root.push(h('section', { className: 'acp-panel', key: 'chart-cache' },
-          h('div', { className: 'acp-panel-head' },
-            h('h2', null, t('dashChartCacheTitle')),
-            h('span', { className: 'acp-sub' }, t('dashChartCacheNote')),
-          ),
-          h(AcpLineChart, {
-            points: cachePoints, valueKey: 'hitPct', kind: 'cache', limit: 100,
-            color: 'var(--acp-tool)', ariaLabel: t('dashChartCacheTitle'),
-            tooltip: function (point) {
-              return acpClock(point.time) + ' · ' + t('dashCardCache') + ' ' + point.hitPct.toFixed(1) + '% · ' + acpFmtTokens(point.tokens) + ' tokens'
-            },
-          }),
-        ))
+      const operations = acpOperations(Array.isArray(sess.history) ? sess.history : [])
+      if (Array.isArray(sess.history)) root.push(acpSummary(operations, sess, t))
+      root.push(h(AcpSavings, { key: 'savings-' + sess.id, sess, t }))
+      root.push(h(AcpTrend, { key: 'trend-' + sess.id, sess, operations, t, inspect: request => setFocus({ request }) }))
+      if (Array.isArray(sess.history)) root.push(h(AcpCompactionHistory, {
+        key: 'history-' + sess.id, t, history: sess.history, operations, focus, reset: () => setFocus(null),
+      }))
+      const first = (sess.totalPoints || timeline.length) - timeline.length + 1
+      const cached = timeline.map((point, i) => ({ ...point, requestNo: first + i })).filter(p => Number.isFinite(p.hitPct))
+      if (cached.length) {
+        root.push(h('section', { className: 'acp-panel', key: 'cache' },
+          h('div', { className: 'acp-panel-head' }, h('h2', null, t('dashChartCacheTitle')),
+            h('span', { className: 'acp-sub' }, t('dashChartCacheNote') + ' · ' + t('dashCacheNote').replace('{avg}', acpFmtPct(stats.avgHitPct)))),
+          h(AcpPlot, { points: cached, t, cache: true, start: 0, groups: new Map(), guides: [], refs: [], ceiling: 100 })))
       }
       if (breakdown && breakdown.total > 0) {
         var categories = [
@@ -1996,8 +2559,9 @@ window.__ModuleLoader__.load({
         root.push(h('section', { className: 'acp-panel', key: 'breakdown' },
           h('div', { className: 'acp-panel-head' },
             h('h2', null, t('dashBreakdownTitle')),
-            h('span', { className: 'acp-sub' }, t('dashBreakdownTotal').replace('{total}', acpFmtTokens(segTotal))),
+            h('span', { className: 'acp-sub' }, t('dashBreakdownTotal').replace('{total}', acpExact(segTotal))),
           ),
+          h('div', { className: 'acp-sub' }, t('dashBreakdownNote')),
           segments.length > 0 ? h('div', { className: 'acp-stack' }, segments.map(function (seg) {
             return h('span', {
               key: seg.key, title: seg.label + ' · ' + acpFmtTokens(seg.value) + ' (' + acpFmtPct(seg.value / segTotal * 100) + ')',
@@ -2007,20 +2571,21 @@ window.__ModuleLoader__.load({
           h('div', { className: 'acp-legend' }, segments.map(function (seg) {
             return h('span', { className: 'acp-legend-item', key: seg.key },
               h('span', { className: 'acp-swatch', style: { background: seg.color } }),
-              seg.label + ' ' + acpFmtTokens(seg.value) + ' (' + Math.round(seg.value / segTotal * 100) + '%)',
+              seg.label + ' ' + acpExact(seg.value) + ' (' + acpFmtPct(seg.value / segTotal * 100) + ')',
             )
           })),
         ))
       } else {
         root.push(h('section', { className: 'acp-panel', key: 'breakdown' },
           h('div', { className: 'acp-panel-head' }, h('h2', null, t('dashBreakdownTitle'))),
-          h('div', { className: 'acp-chart-empty' }, t('dashBreakdownEmpty')),
+          h('div', { className: 'acp-empty' }, t('dashBreakdownEmpty')),
         ))
       }
       root.push(h('section', { className: 'acp-panel', key: 'blocks' },
-        h('div', { className: 'acp-panel-head' }, h('h2', null, t('dashBlocksTitle'))),
+        h('div', { className: 'acp-panel-head' }, h('h2', null, t('dashBlocksTitle') + ' · ' + (stats.activeBlocks ?? blocks.length)),
+          h('span', { className: 'acp-sub' }, t('dashSavedNote') + ' ' + acpExact(stats.savedTokens) + ' Token')),
         blocks.length === 0
-          ? h('div', { className: 'acp-chart-empty' }, t('dashBlocksEmpty'))
+          ? h('div', { className: 'acp-empty' }, t('dashBlocksEmpty'))
           : h('div', { className: 'acp-table-wrap' }, h('table', { className: 'acp-table' },
               h('thead', null, h('tr', null,
                 h('th', null, t('dashColBlock')), h('th', null, t('dashColTier')),
@@ -2034,7 +2599,7 @@ window.__ModuleLoader__.load({
                   h('td', { className: 'acp-mono' }, acpFmtTokens(block.originalTokens) + ' → ' + acpFmtTokens(block.summaryTokens)),
                   h('td', { className: 'acp-mono' }, '-' + acpFmtTokens(block.savedTokens)),
                   h('td', null, String(block.msgs)),
-                  h('td', null, (block.topic || '—') + (block.retired ? ' · ' + t('dashRetired') : '')),
+                  h('td', { className: 'acp-topic' }, (block.topic || '—') + (block.retired ? ' · ' + t('dashRetired') : '')),
                 )
               })),
             )),

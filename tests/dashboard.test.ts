@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { createAssistantMessage } from '@deepseek-ai/dsh-llm'
 import { defaultCountTokens } from 'acp-kernel'
 import AcpCompactionEngine from '../src/index.ts'
 import { encodeAcpBlockLedger, isPluginWrittenCompaction } from '../src/block-ledger.ts'
@@ -33,6 +34,7 @@ test('dashboard timeline reads provider usage, cache hit and compaction marks', 
   assert.equal(timeline.peakTokens, 210)
   assert.equal(timeline.foldCount, 1)
   assert.equal(timeline.totalSavedTokens, 500 - defaultCountTokens('summary of five hundred tokens'))
+  assert.equal(timeline.history[0]!.savedTokens, timeline.totalSavedTokens, 'actual input increased despite the savings')
   assert.equal(timeline.compactions.length, 1)
   assert.equal(timeline.compactions[0]!.atPoint, 1)
   assert.equal(timeline.compactions[0]!.shadowed, 500)
@@ -78,10 +80,11 @@ test('dashboard uses each recorded route and the exact native model policy, neve
     [258400, 225632, 'current'], [200001, 150000, 'current'], [100001, 90000, 'current'],
     [null, null, 'unknown'], [32000, null, 'unknown'],
   ])
-  assert.deepEqual(result.limits, { modelWindow: 500000, nativeThreshold: 450000, nativeStatus: 'current' })
+  assert.deepEqual(result.points.map(p => p.model), ['a', 'a', 'b', 'c', 'c'])
+  assert.deepEqual(result.limits, { provider: 'p', model: 'new', modelWindow: 500000, nativeThreshold: 450000, nativeStatus: 'current' })
   assert.deepEqual(buildSessionTimeline(events as never).limits, { ...result.limits, nativeStatus: 'estimated' })
   assert.deepEqual(buildSessionTimeline(events as never, { auto: false }).limits,
-    { modelWindow: 500000, nativeThreshold: null, nativeStatus: 'disabled' })
+    { ...result.limits, nativeThreshold: null, nativeStatus: 'disabled' })
   assert.equal(buildSessionTimeline(events as never, { ...config, headroomTokens: -1 }).limits.nativeThreshold, null)
   assert.equal(buildSessionTimeline(events as never, { auto: true }).limits.nativeStatus, 'unknown')
   const small = [{ type: 'request/context', data: { provider: 'p', model: 's', contextWindow: 40000 } }] as never
@@ -90,6 +93,7 @@ test('dashboard uses each recorded route and the exact native model policy, neve
   assert.equal(buildSessionTimeline(small, { ...largeTail, modelPolicies: [{ provider: 'p', model: 's', retainRatio: 0.1 }] }).limits.nativeThreshold, 7232)
   assert.equal(buildSessionTimeline(small, { ...config, summarizationProvider: '', minSummaryTokens: 24577 }).limits.nativeThreshold, null)
   assert.equal(buildSessionTimeline(small, { ...config, summarizationProvider: '', minSummaryTokens: 24576 }).limits.nativeThreshold, 7232)
+  assert.equal(buildSessionTimeline(small, { ...config, summarizationProvider: '', minSummaryTokens: 1024, maxTokens: 512 }).limits.nativeThreshold, null)
 })
 
 const preamble = 'This is an automatically generated checkpoint condensing an earlier span of the conversation to free up context.'
@@ -136,7 +140,10 @@ test('dashboard groups only visible marks; every source retains its own row and 
   assert.equal(history[0]!.beforeTokens, null)
   assert.equal(history[0]!.afterTokens, 100)
   assert.ok(history.slice(1, -1).every(h => h.afterRequest === 1 && h.beforeTokens === 100 && h.afterTokens === 25))
-  assert.deepEqual(history.at(-1), { seq: 18, time: 1018, source: 'acp', afterRequest: 2, beforeTokens: 25, afterTokens: null })
+  assert.deepEqual(history.at(-1), {
+    seq: 18, time: 1018, source: 'acp', afterRequest: 2, beforeTokens: 25, afterTokens: null,
+    savedTokens: 100 - defaultCountTokens('private summary'),
+  })
   assert.doesNotMatch(JSON.stringify(history), /private summary|rawOutput|kernelBlockId|compactionId/)
   assert.equal(isPluginWrittenCompaction({}), true, 'replay still accepts missing legacy rawOutput')
   assert.equal(isPluginWrittenCompaction({ rawOutput: encodeAcpBlockLedger({}) }), true)
@@ -197,19 +204,106 @@ test('dashboard snapshot exposes live pressure, window and history without model
   assert.ok(snapshot.session!.pressure!.thresholds.maxPct > 0)
   assert.equal(snapshot.session!.totalPoints, 0)
   assert.equal(snapshot.session!.limits.modelWindow, null, 'manual ACP budget is not a model window')
-  session.append('request/context', { provider: 'test-provider', model: 'test-model', contextWindow: 258400 })
+  const recorded = { provider: 'test-provider', model: 'switched-model', modelWindow: 258400 }
+  session.append('request/context', { provider: recorded.provider, model: recorded.model, contextWindow: recorded.modelWindow })
   const before = session.snapshotEvents().length
   const acpOnly = await collectDashboardSnapshot(hostCtx, engine.env)
-  assert.deepEqual(acpOnly.session!.limits, { modelWindow: 258400, nativeThreshold: null, nativeStatus: 'disabled' })
+  assert.deepEqual(acpOnly.session!.limits, { ...recorded, nativeThreshold: null, nativeStatus: 'disabled' })
   service = { config: { auto: true, thresholdRatio: 0.7, headroomTokens: 1000 } }
   const native = await collectDashboardSnapshot(hostCtx, engine.env)
   assert.equal(native.session!.pressure?.window.limit, 100000)
-  assert.deepEqual(native.session!.limits, { modelWindow: 258400, nativeThreshold: 180880, nativeStatus: 'current' })
+  assert.deepEqual(native.session!.limits, { ...recorded, nativeThreshold: 180880, nativeStatus: 'current' })
   service = { config: { auto: true, modelPolicies: [{ get provider() { throw new Error('unavailable') } }] } }
   const unavailable = await collectDashboardSnapshot(hostCtx, engine.env)
-  assert.deepEqual(unavailable.session!.limits, { modelWindow: 258400, nativeThreshold: 225632, nativeStatus: 'estimated' })
+  assert.deepEqual(unavailable.session!.limits, { ...recorded, nativeThreshold: 225632, nativeStatus: 'estimated' })
   assert.equal((await collectDashboardSnapshot(hostCtx, engine.env, 'closed')).session, null, 'reject a different session from get()')
   assert.equal(session.snapshotEvents().length, before)
+})
+
+test('dashboard reads the current projection independently of a manual ACP budget without rewriting history', async () => {
+  const engine = new AcpCompactionEngine(new Context(), { modelContextLimit: 272000 })
+  const session = buildTextSession(2)
+  session.append('request/context', { provider: 'p', model: 'new' })
+  session.append('assistant/message', {
+    turn: 1, step: 2, stream: [], usage: { inputTokens: 12400, outputTokens: 50 },
+    message: createAssistantMessage({ content: [{ type: 'text', text: 'reply' }], provider: 'p', model: 'new' }),
+  }, { surfaceOp: 'append' })
+  const projections = { snapshot: () => ({ values: { contextPressure: { contextWindow: 828400, projectedTokens: 150265 } } }) }
+  const config = {
+    auto: true, thresholdRatio: 0.9, headroomTokens: 32768,
+    modelPolicies: [{ provider: 'p', model: 'old', thresholdRatio: 0.6 }],
+  }
+  let probes = 0
+  const agent = {
+    id: session.id, session, options: { provider: 'p', model: 'old' },
+    ctx: { get(name: string) {
+      if (name === 'sessionProjections') return projections
+      if (name === 'compaction') return { config }
+      if (name === 'llm') probes++
+    } },
+  }
+  const ctx = {
+    get(name: string) {
+      if (name === 'sessions') return { list: () => [session] }
+      if (name === 'agents') return { list: () => [agent] }
+    },
+  } as unknown as Context
+  const snapshot = await collectDashboardSnapshot(ctx, engine.env)
+  assert.equal(snapshot.session?.pressure?.window.limit, 272000)
+  assert.deepEqual(snapshot.session?.limits,
+    { provider: 'p', model: 'new', modelWindow: 828400, nativeThreshold: 745560, nativeStatus: 'current' })
+  assert.equal(snapshot.session?.timeline[0]?.modelWindow, null)
+  assert.equal(snapshot.session?.timeline[0]?.nativeThreshold, null)
+  assert.equal(probes, 0)
+
+  const byRoute = (model: string) => collectDashboardSnapshot(ctx, {
+    ...engine.env,
+    windowFor: async () => ({
+      source: 'auto', provider: 'p', model, limit: 242016, rawLimit: 258400, outputReserved: 16384,
+    }),
+  })
+  const switched = await byRoute('new')
+  assert.equal(switched.session?.pressure?.window.limit, 242016)
+  assert.equal(switched.session?.limits.modelWindow, 258400)
+  assert.equal(switched.session?.limits.nativeThreshold, 225632)
+  const stale = await byRoute('old')
+  assert.equal(stale.session?.limits.model, 'new')
+  assert.equal(stale.session?.limits.modelWindow, null)
+})
+
+test('dashboard opens an explicitly selected evicted session read-only and validates its identity', async () => {
+  const engine = new AcpCompactionEngine(new Context(), {})
+  const opened: string[] = []
+  const sessionData = {
+    async open(id: string, options: unknown) {
+      opened.push(id)
+      assert.deepEqual(options, { mode: 'read' })
+      return {
+        header: { id: 'archived', cwd: '/example/work' },
+        async readEvents() {
+          return [
+            { type: 'request/context', data: { provider: 'p', model: 'm', contextWindow: 258400 } },
+            usageEvent(2, 100, { inputTokens: 150265 }),
+            { type: 'request/context', data: { provider: 'p', model: 'new' } },
+            usageEvent(4, 102, { inputTokens: 1200 }),
+          ]
+        },
+      }
+    },
+  }
+  const ctx = { get: (name: string) => name === 'sessionData' ? sessionData : undefined } as unknown as Context
+  assert.equal((await collectDashboardSnapshot(ctx, engine.env)).session, null)
+  assert.equal((await collectDashboardSnapshot(ctx, engine.env, '../unsafe')).session, null)
+  assert.equal((await collectDashboardSnapshot(ctx, engine.env, 'other')).session, null)
+  const snapshot = await collectDashboardSnapshot(ctx, engine.env, 'archived')
+  assert.deepEqual(opened, ['other', 'archived'])
+  assert.equal(snapshot.selectedId, 'archived')
+  assert.equal(snapshot.session?.pressure, null)
+  assert.deepEqual(snapshot.session?.timeline.map(p => [p.modelWindow, p.nativeThreshold, p.nativeStatus]), [
+    [258400, 225632, 'estimated'], [null, null, 'unknown'],
+  ])
+  assert.equal(snapshot.session?.limits.model, 'new')
+  assert.equal(snapshot.session?.limits.modelWindow, null)
 })
 
 test('dashboard keeps metered history without a live agent but never substitutes another session', async () => {
@@ -220,6 +314,17 @@ test('dashboard keeps metered history without a live agent but never substitutes
   const ctx = { get: (name: string) => name === 'sessions' ? sessions : undefined } as unknown as Context
   const result = await collectDashboardSnapshot(ctx, engine.env, String(session.id))
   assert.equal(result.session!.pressure, null)
+  assert.equal(result.session!.manualGuides, undefined, 'never use a default budget for an archived session')
+  const manual = new AcpCompactionEngine(new Context(), {
+    modelContextLimit: 272000,
+    nudgeMinContextLimitPct: 0.45, nudgeMaxContextLimitPct: 0.7, nudgeEmergencyThresholdPct: 0.85,
+  })
+  const archived = await collectDashboardSnapshot(ctx, manual.env, String(session.id))
+  assert.equal(archived.session!.pressure, null)
+  assert.deepEqual(archived.session!.manualGuides, {
+    window: { limit: 272000, source: 'explicit' },
+    thresholds: { minPct: 0.45, maxPct: 0.7, emergencyPct: 0.85 },
+  })
   assert.equal(result.session!.limits.nativeStatus, 'estimated')
   assert.equal(result.session!.limits.modelWindow, 200000)
   const closed = await collectDashboardSnapshot(ctx, engine.env, 'closed')

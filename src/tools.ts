@@ -59,6 +59,8 @@ export interface ToolEnvironment extends KernelConfigInput {
   readonly store: AcpStateStore
   /** Display-only: the named preset that produced the nudge thresholds above, if any (`/acp-prune status` names it). Never read by the kernel path. */
   readonly preset?: PresetName
+  /** For archived dashboards, distinguish a manual budget from the engine's raw fallback. */
+  readonly explicitModelContextLimit?: number
   /** Resolve the effective context window for an agent (optional: status falls back to modelContextLimit). */
   readonly windowFor?: (agent: Agent) => Promise<AcpWindow>
   /** Resolved prompt templates (optional: falls back to DEFAULT_RESOLVED). */
