@@ -10216,6 +10216,9 @@ function sourceLabelOf2(counts) {
 }
 function buildCompressibleSeqRanges(session, kernelView, opts = {}) {
   stripOrphanedSurfaceToolMessages(session);
+  return readCompressibleSeqRanges(session, kernelView, opts);
+}
+function readCompressibleSeqRanges(session, kernelView, opts = {}) {
   const nodes = session.surface.nodes;
   const indexOfSeq = /* @__PURE__ */ new Map();
   for (let index = 0; index < nodes.length; index += 1) indexOfSeq.set(nodes[index], index);
@@ -11721,7 +11724,7 @@ function liveCarrierRejectionNote(start, end, carriers, shadowed, compressibleSp
 function compressibleSeqSpans(session, turn) {
   const ranges = turn.nudge?.compressibleRanges;
   if (ranges === void 0) return void 0;
-  const seqs = buildCompressibleSeqRanges(session, {
+  const seqs = readCompressibleSeqRanges(session, {
     ranges,
     refs: turn.state.messageRefs
   });
@@ -12288,7 +12291,7 @@ async function handleStatus(env, rawArgs, exec) {
       ranges: turn.nudge.compressibleRanges ?? [],
       refs: turn.state.messageRefs
     };
-    const ranges = buildCompressibleSeqRanges(session, kernelView);
+    const ranges = readCompressibleSeqRanges(session, kernelView);
     const rowLines = ranges.length === 0 ? ["  (no compressible ranges on the current surface)"] : ranges.map((r) => {
       const startRef = refOfSeq(kernelView.refs, r.start) ?? `seq ${r.start}`;
       const endRef = refOfSeq(kernelView.refs, r.end) ?? `seq ${r.end}`;

@@ -456,8 +456,17 @@ export declare function liveRefOf(byRaw: Readonly<Record<string, string>>, key: 
  * a malformed `start > end` range.
  */
 export declare function refOfSeq(refs: KernelRangeView['refs'], seq: number): string | null;
+interface SeqRangeOptions {
+    preserveRecent?: number;
+    mediaPriceOf?: MediaPriceOf;
+    activeCode?: ReadonlySet<number>;
+}
+/** Between requests, repair orphaned tool messages before checking pair balance. */
+export declare function buildCompressibleSeqRanges(session: Session, kernelView: KernelRangeView, opts?: SeqRangeOptions): SeqCompressibleRange[];
 /**
- * Compressible spans in the DSH seq dialect, for the nudge range table.
+ * Read the current ranges without changing the session. During tool execution
+ * the host has already published the assistant message but may have published
+ * none of its results. Orphan cleanup here would hide that entire step.
  *
  * The GEOMETRY — which messages group into one compressible span — comes from
  * the kernel's own ranges (design decision 7: the kernel owns the algorithm).
@@ -485,11 +494,7 @@ export declare function refOfSeq(refs: KernelRangeView['refs'], seq: number): st
  * right seq, no span crosses the shadowed hole, and the compressed span is
  * excluded. Rules 3 and 11 are updated with it.
  */
-export declare function buildCompressibleSeqRanges(session: Session, kernelView: KernelRangeView, opts?: {
-    preserveRecent?: number;
-    mediaPriceOf?: MediaPriceOf;
-    activeCode?: ReadonlySet<number>;
-}): SeqCompressibleRange[];
+export declare function readCompressibleSeqRanges(session: Session, kernelView: KernelRangeView, opts?: SeqRangeOptions): SeqCompressibleRange[];
 /**
  * A compact human-readable description of the current surface for the model:
  * node count plus the first/last message seqs. Surface seqs are sparse (the
