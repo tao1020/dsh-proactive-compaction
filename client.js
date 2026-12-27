@@ -120,24 +120,40 @@ window.__ModuleLoader__.load({
       dashError: '读取失败：',
       dashRetry: '重试',
       dashNoSessions: '暂无活动会话。发一条消息后再打开这里。',
+      dashUnavailable: '暂时无法读取这个会话，请刷新重试。',
       dashNoAgent: '当前会话没有活动 Agent，只显示历史用量和压缩块。',
       dashSession: '会话',
       dashCardContext: '当前上下文',
       dashCardTotalSaved: '已节省 Token',
-      dashTotalSavedNote: '累计 {n} 次压缩 · 相对未压缩约省 {pct}',
-      dashTotalSavedNoPct: '累计 {n} 次压缩（本地估算）',
+      dashTotalSavedNote: '累计 {n} 条摘要 · 相对未压缩约省 {pct}',
+      dashTotalSavedNoPct: '累计 {n} 条摘要（本地估算）',
       dashTotalSavedEmpty: '还没有压缩过，暂无节省',
       dashTotalSavedHint: '所有 compaction/summary 的折叠前 token 减去新摘要 token 的累计（本地估算）',
       dashCardBlock: '活跃压缩块',
       dashCardSaved: '已回收',
       dashCardCache: '缓存命中率',
-      dashCardWindow: '窗口上限',
-      dashUsed: '已用 {pct} · 可用 {limit}',
+      dashCardWindow: 'ACP 输入预算',
+      dashModelWindow: '模型实际窗口',
+      dashNativeLine: 'DSH 原生压缩线',
+      dashEstimated: '默认估算，未确认是否启用',
+      dashDisabled: '已关闭',
+      dashUnknown: '未知',
+      dashManual: '手动设置，未扣除输出预留',
+      dashFallback: '默认预算，非模型窗口',
+      dashUsed: '占 ACP 预算的 {pct}',
       dashSavedNote: '当前活跃块回收的输入 Token',
       dashCacheNote: '最近一次请求 · 均值 {avg}',
       dashWindowNote: '原始 {raw} · 预留输出 {reserved}',
       dashChartTitle: '上下文大小轨迹',
-      dashChartNote: '每次模型请求的输入 Token（未缓存 + 缓存读取/写入）',
+      dashChartNote: '最近 {n} 次有用量记录的请求 · 输入 Token（含缓存读写）',
+      dashBudgetLine: '当前 ACP 预算',
+      dashAcpReference: 'ACP 提醒（按当前预算）',
+      dashBeforeRequest: '请求前的压缩',
+      dashNativeNote: 'DSH 看下一次请求的预计用量，所以实际输入没到线也可能压缩。原生线按各次请求的窗口和当前可读的配置计算，不代表历史配置。',
+      dashViewRequests: '查看图中每次请求的数值',
+      dashRequestIndex: '请求',
+      dashInput: '实际输入',
+      dashAboveChart: '超出图表',
       dashChartFooter: '{n} 次请求 · 峰值 {peak} · 最近 {latest} · 累计已省 {saved}',
       dashChartEmpty: '还没有请求用量数据；发送一条消息后就会出现曲线。',
       dashChartCacheTitle: '缓存命中率',
@@ -145,8 +161,23 @@ window.__ModuleLoader__.load({
       dashThresholdMin: '起步',
       dashThresholdMax: '强提醒',
       dashThresholdEmergency: '紧急',
-      dashCompactionMark: '压缩发生（seq {seq}）',
-      dashCompactionShort: '压缩',
+      dashHistory: '压缩明细',
+      dashHistoryCount: '{n} 条摘要',
+      dashHistoryNote: '一次调用可生成多条摘要。前后输入取自压缩前后最近的两次有用量记录的请求，差值不等于单条摘要的节省量。破折号表示暂无记录。',
+      dashHistoryEmpty: '还没有压缩记录。',
+      dashHistoryLegacy: '当前插件后端未提供完整明细。更新并重新加载插件后再查看。',
+      dashTime: '时间',
+      dashSource: '触发来源',
+      dashRequest: '前后请求编号',
+      dashInputs: '前后输入（Token）',
+      dashNewer: '较新记录',
+      dashOlder: '较早记录',
+      dashAcp: 'ACP',
+      dashAcpTool: 'ACP · 模型调用 compress',
+      dashAcpCommand: 'ACP · 手动命令',
+      dashAcpOverflow: 'ACP · 溢出恢复',
+      dashDsh: 'DSH 原生',
+      dashDshCommand: 'DSH 原生 · 手动命令',
       dashBreakdownTitle: '当前上下文组成',
       dashBreakdownTotal: '可见总计 {total}',
       dashSystem: '规则/系统',
@@ -248,24 +279,40 @@ window.__ModuleLoader__.load({
       dashError: 'Read failed: ',
       dashRetry: 'Retry',
       dashNoSessions: 'No active sessions. Send a message, then come back here.',
+      dashUnavailable: 'This session is unavailable. Refresh to try again.',
       dashNoAgent: 'This session has no live Agent; showing history and compressed blocks only.',
       dashSession: 'Session',
       dashCardContext: 'Current context',
       dashCardTotalSaved: 'Tokens saved',
-      dashTotalSavedNote: '{n} compressions · saved ~{pct} vs. uncompressed',
-      dashTotalSavedNoPct: '{n} compressions (local estimate)',
+      dashTotalSavedNote: '{n} summaries · saved ~{pct} vs. uncompressed',
+      dashTotalSavedNoPct: '{n} summaries (local estimate)',
       dashTotalSavedEmpty: 'No compressions yet, nothing saved',
       dashTotalSavedHint: 'Sum over compaction/summary events of shadowed tokens minus the new summary tokens (local estimate)',
       dashCardBlock: 'Active blocks',
       dashCardSaved: 'Reclaimed',
       dashCardCache: 'Cache hit',
-      dashCardWindow: 'Window limit',
-      dashUsed: '{pct} used · {limit} usable',
+      dashCardWindow: 'ACP input budget',
+      dashModelWindow: 'Actual model window',
+      dashNativeLine: 'DSH native threshold',
+      dashEstimated: 'Default estimate, enablement unknown',
+      dashDisabled: 'Off',
+      dashUnknown: 'Unknown',
+      dashManual: 'Manual, no output reservation deducted',
+      dashFallback: 'Default budget, not the model window',
+      dashUsed: '{pct} of ACP budget',
       dashSavedNote: 'Input tokens reclaimed by active blocks',
       dashCacheNote: 'Latest request · avg {avg}',
       dashWindowNote: 'raw {raw} · output reserved {reserved}',
       dashChartTitle: 'Context size trajectory',
-      dashChartNote: 'Input tokens per model request (uncached + cache read/write)',
+      dashChartNote: 'Last {n} metered requests · input tokens including cache reads/writes',
+      dashBudgetLine: 'Current ACP budget',
+      dashAcpReference: 'ACP reminders at the current budget',
+      dashBeforeRequest: 'Compactions before request',
+      dashNativeNote: 'DSH checks the projected next request, so it can compact before actual input reaches the line. The line uses each request’s window and the policy available now, not past settings.',
+      dashViewRequests: 'View values for each plotted request',
+      dashRequestIndex: 'Request',
+      dashInput: 'Actual input',
+      dashAboveChart: 'Above chart',
       dashChartFooter: '{n} requests · peak {peak} · latest {latest} · saved {saved}',
       dashChartEmpty: 'No usage points yet; send a message and the curve will appear.',
       dashChartCacheTitle: 'Cache hit rate',
@@ -273,8 +320,23 @@ window.__ModuleLoader__.load({
       dashThresholdMin: 'first',
       dashThresholdMax: 'strong',
       dashThresholdEmergency: 'urgent',
-      dashCompactionMark: 'Compaction (seq {seq})',
-      dashCompactionShort: 'compaction',
+      dashHistory: 'Compaction history',
+      dashHistoryCount: '{n} summaries',
+      dashHistoryNote: 'One call can write several summaries. The nearest metered requests before and after each summary do not measure its individual savings. A dash means no data yet.',
+      dashHistoryEmpty: 'No compactions yet.',
+      dashHistoryLegacy: 'The current plugin backend does not provide full history. Update and reload the plugin to see it.',
+      dashTime: 'Time',
+      dashSource: 'Triggered by',
+      dashRequest: 'Requests',
+      dashInputs: 'Input before → after (tokens)',
+      dashNewer: 'Newer',
+      dashOlder: 'Older',
+      dashAcp: 'ACP',
+      dashAcpTool: 'ACP · model called compress',
+      dashAcpCommand: 'ACP · manual command',
+      dashAcpOverflow: 'ACP · overflow recovery',
+      dashDsh: 'Native DSH',
+      dashDshCommand: 'Native DSH · manual command',
       dashBreakdownTitle: 'Current context composition',
       dashBreakdownTotal: 'visible total {total}',
       dashSystem: 'system',
@@ -1316,6 +1378,8 @@ window.__ModuleLoader__.load({
     var ACP_DASH_CSS = [
       '.acp-dash{width:100%;height:100%;max-height:100%;overflow:auto;box-sizing:border-box;padding:clamp(14px,2.2vw,28px);display:flex;flex-direction:column;gap:14px;color:var(--dsw-alias-label-primary,CanvasText);font-variant-numeric:tabular-nums}',
       '.acp-dash *{box-sizing:border-box}',
+      '.acp-dash{isolation:isolate;container:insights / inline-size;--acp-input:var(--dsw-alias-brand-primary,currentColor);--acp-native:var(--dsw-alias-state-warn-primary,currentColor);--acp-tool:var(--dsw-alias-state-success-primary,currentColor)}',
+      '.acp-dash>*{flex-shrink:0}',
       '.acp-dash-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}',
       '.acp-dash h1{font-size:1.35rem;line-height:1.25;margin:0;letter-spacing:-.02em;font-weight:650}',
       '.acp-sub{font-size:.8rem;line-height:1.4;color:var(--dsw-alias-label-secondary,var(--dsw-alias-label-tertiary,inherit))}',
@@ -1325,7 +1389,10 @@ window.__ModuleLoader__.load({
       '.acp-btn:hover:not(:disabled){background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12))}',
       '.acp-btn:disabled{opacity:.6;cursor:default}',
       '.acp-select{font:inherit;font-size:.82rem;min-height:2rem;max-width:280px;min-width:0;padding:0 8px;border-radius:8px;border:1px solid var(--dsw-alias-border-l2,currentColor);background:var(--dsw-alias-bg-base,transparent);color:inherit}',
-      '.acp-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:10px}',
+      '.acp-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}',
+      '@container insights (width >= 1100px){.acp-cards{grid-template-columns:repeat(6,minmax(0,1fr))}}',
+      '@container insights (width < 560px){.acp-cards{grid-template-columns:repeat(2,minmax(0,1fr))}.acp-cards .acp-value{font-size:1.1rem}.acp-chart svg text{font-size:15px}}',
+      '@container insights (width < 285px){.acp-cards{grid-template-columns:minmax(0,1fr)}}',
       '.acp-card,.acp-panel{border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.3));border-radius:12px;background:color-mix(in srgb,currentColor 3%,transparent);min-width:0}',
       '.acp-card{padding:12px 14px}',
       '.acp-card-saved{border-color:var(--dsw-alias-state-success-primary,var(--dsw-alias-border-l2,rgba(128,128,128,.3)))}',
@@ -1334,18 +1401,34 @@ window.__ModuleLoader__.load({
       '.acp-value{font-size:1.3rem;font-weight:650;line-height:1.25;overflow-wrap:anywhere}',
       '.acp-note{font-size:.74rem;line-height:1.4;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary,inherit));margin-top:5px;overflow-wrap:anywhere}',
       '.acp-progress{height:6px;border-radius:999px;background:color-mix(in srgb,currentColor 10%,transparent);margin-top:8px;overflow:hidden}',
-      '.acp-progress>span{display:block;height:100%;border-radius:inherit;background:var(--dsw-alias-state-business-primary,currentColor);max-width:100%}',
+      '.acp-progress>span{display:block;height:100%;border-radius:inherit;background:var(--acp-input);max-width:100%}',
       '.acp-panel{padding:12px 14px;display:flex;flex-direction:column;gap:8px}',
       '.acp-panel-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}',
       '.acp-panel h2{font-size:.95rem;line-height:1.3;margin:0;font-weight:650}',
       '.acp-chart{width:100%;min-width:0;color:var(--dsw-alias-label-primary,CanvasText)}',
-      '.acp-chart svg{display:block;width:100%;height:auto;overflow:visible}',
+      '.acp-chart-scroll{overflow-x:auto}',
+      '.acp-chart svg{display:block;width:100%;min-width:600px;height:auto}',
       '.acp-chart-empty,.acp-empty{font-size:.84rem;line-height:1.5;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary,inherit));padding:18px 12px;text-align:center;border:1px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.3));border-radius:10px}',
       '.acp-chart-meta{font-size:.75rem;color:var(--dsw-alias-label-tertiary,var(--dsw-alias-label-secondary,inherit))}',
       '.acp-stack{display:flex;width:100%;height:14px;border-radius:999px;overflow:hidden;background:color-mix(in srgb,currentColor 8%,transparent)}',
       '.acp-stack>span{display:block;height:100%;min-width:2px}',
       '.acp-legend{display:flex;flex-wrap:wrap;gap:8px 14px;font-size:.78rem;color:var(--dsw-alias-label-secondary,inherit)}',
       '.acp-legend-item{display:inline-flex;align-items:center;gap:5px;min-width:0}',
+      '.acp-line-key{width:22px;flex:none;border-top:2px solid}',
+      '.acp-source{display:inline-flex;gap:7px;align-items:center;white-space:nowrap}',
+      '.acp-glyph{display:inline-block;width:8px;height:8px;flex:none;background:currentColor}',
+      '.acp-glyph-acp{background:var(--acp-tool);border-radius:50%}',
+      '.acp-glyph-dsh{background:var(--acp-native);transform:rotate(45deg)}',
+      '.acp-history{max-block-size:min(23rem,55vh);overflow:auto;isolation:isolate}',
+      '.acp-dash :is(.acp-history,.acp-chart-scroll,summary,.acp-btn):focus-visible{outline:2px solid var(--acp-input);outline-offset:2px}',
+      '.acp-history .acp-table{border-collapse:separate;border-spacing:0;white-space:nowrap}',
+      '.acp-history .acp-table thead{position:sticky;inset-block-start:0;z-index:1;background:var(--dsw-alias-bg-layer-1,Canvas)}',
+      '.acp-history .acp-table th[scope=row]{position:sticky;inset-inline-start:0;background:var(--dsw-alias-bg-layer-1,Canvas)}',
+      '.acp-history .acp-table td,.acp-history .acp-table th{vertical-align:middle;padding:8px}',
+      '.acp-history .acp-table td:last-child,.acp-history .acp-table thead th:last-child{text-align:end}',
+      '.acp-history .acp-table thead th:first-child{position:sticky;inset-inline-start:0;background:var(--dsw-alias-bg-layer-1,Canvas)}',
+      '.acp-dash summary{cursor:pointer;font-size:.8rem;line-height:1.6}',
+      '.acp-pages{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:10px;font-size:.8rem}',
       '.acp-swatch{width:9px;height:9px;border-radius:3px;flex:none}',
       '.acp-table-wrap{width:100%;overflow-x:auto}',
       '.acp-table{width:100%;border-collapse:collapse;font-size:.8rem}',
@@ -1374,6 +1457,93 @@ window.__ModuleLoader__.load({
       return v.toFixed(digits == null ? 1 : digits) + '%'
     }
 
+    function acpExact(v) {
+      return typeof v === 'number' && isFinite(v) ? Math.round(v).toLocaleString('en-US') : '—'
+    }
+
+    function acpNativeLabel(limits, t) {
+      if (limits.nativeStatus === 'disabled') return t('dashDisabled')
+      if (!acpPositive(limits.nativeThreshold)) return t('dashUnknown')
+      return acpExact(limits.nativeThreshold) + (limits.nativeStatus === 'estimated' ? ' · ' + t('dashEstimated') : '')
+    }
+
+    var ACP_SOURCE_LABELS = {
+      acp: 'dashAcp', 'acp-tool': 'dashAcpTool', 'acp-command': 'dashAcpCommand', 'acp-overflow': 'dashAcpOverflow',
+      dsh: 'dashDsh', 'dsh-command': 'dashDshCommand',
+    }
+
+    function acpFamily(source) {
+      return !Object.hasOwn(ACP_SOURCE_LABELS, source) ? 'unknown' : source.startsWith('acp') ? 'acp' : 'dsh'
+    }
+
+    function acpSource(source, t) {
+      var family = acpFamily(source)
+      return {
+        family: family, label: t(family === 'unknown' ? 'dashUnknown' : ACP_SOURCE_LABELS[source]),
+        color: family === 'acp' ? 'var(--acp-tool)' : family === 'dsh' ? 'var(--acp-native)' : 'currentColor',
+      }
+    }
+
+    function acpSourceKey(source, t, count) {
+      var h = React.createElement
+      var info = acpSource(source, t)
+      return h('span', { className: 'acp-source', key: info.family },
+        h('span', { className: 'acp-glyph acp-glyph-' + info.family, 'aria-hidden': true }),
+        info.label + (count == null ? '' : ' ' + acpExact(count)),
+      )
+    }
+
+    function acpDataTable(label, columns, rows, key) {
+      var h = React.createElement
+      return h('div', { className: 'acp-table-wrap acp-history', role: 'region', tabIndex: 0, 'aria-label': label, key: key },
+        h('table', { className: 'acp-table', 'aria-label': label },
+          h('thead', null, h('tr', null, columns.map(function (col) { return h('th', { key: col, scope: 'col' }, col) }))),
+          h('tbody', null, rows),
+        ),
+      )
+    }
+
+    function AcpCompactionHistory(props) {
+      var h = React.createElement
+      var t = props.t
+      var rows = props.history
+      var pageSize = 12
+      // Keep older rows in view while a refresh adds new ones.
+      var older = React.useState(null)
+      var end = older[0] == null ? rows.length : Math.min(older[0], rows.length)
+      var start = Math.max(0, end - pageSize)
+      var totals = { acp: 0, dsh: 0, unknown: 0 }
+      rows.forEach(function (row) { totals[acpFamily(row.source)] += 1 })
+      var columns = ['seq', t('dashTime'), t('dashSource'), t('dashRequest'), t('dashInputs')]
+      return h('section', { className: 'acp-panel' },
+        h('div', { className: 'acp-panel-head' },
+          h('h2', null, t('dashHistory') + ' · ' + t('dashHistoryCount').replace('{n}', acpExact(rows.length))),
+          h('div', { className: 'acp-legend' }, Object.keys(totals).map(function (family) {
+            return totals[family] ? acpSourceKey(family, t, totals[family]) : null
+          })),
+        ),
+        rows.length ? h('div', { className: 'acp-sub' }, t('dashHistoryNote')) : null,
+        rows.length ? acpDataTable(t('dashHistory'), columns, rows.slice(start, end).reverse().map(function (row) {
+          var before = row.beforeTokens == null ? '—' : '#' + row.afterRequest
+          var after = row.afterTokens == null ? '—' : '#' + (row.afterRequest + 1)
+          return h('tr', { key: row.seq },
+            h('th', { scope: 'row' }, String(row.seq)),
+            h('td', null, row.time > 0 ? new Date(row.time).toLocaleString() : '—'),
+            h('td', null, acpSourceKey(row.source, t)),
+            h('td', null, before + ' → ' + after),
+            h('td', null, acpExact(row.beforeTokens) + ' → ' + acpExact(row.afterTokens)),
+          )
+        }), 'page-' + older[0]) : h('div', { className: 'acp-empty' }, t('dashHistoryEmpty')),
+        rows.length > pageSize ? h('div', { className: 'acp-pages' },
+          h('span', { 'aria-live': 'polite' }, (rows.length - end + 1) + '–' + (rows.length - start) + ' / ' + rows.length),
+          h('button', { className: 'acp-btn', type: 'button', disabled: end === rows.length, onClick: function () {
+            older[1](end + pageSize >= rows.length ? null : end + pageSize)
+          } }, t('dashNewer')),
+          h('button', { className: 'acp-btn', type: 'button', disabled: start === 0, onClick: function () { older[1](start) } }, t('dashOlder')),
+        ) : null,
+      )
+    }
+
     function acpClock(ms) {
       if (typeof ms !== 'number' || !isFinite(ms) || ms <= 0) return '—'
       try {
@@ -1385,6 +1555,7 @@ window.__ModuleLoader__.load({
 
     function AcpLineChart(props) {
       var h = React.createElement
+      var t = props.t
       var pts = Array.isArray(props.points) ? props.points : []
       var valueKey = props.valueKey
       if (pts.length === 0) return h('div', { className: 'acp-chart-empty' }, props.emptyText || '—')
@@ -1393,19 +1564,22 @@ window.__ModuleLoader__.load({
       var H = 238
       var padL = 54
       var padR = 14
-      var padT = 18
+      var padT = isCache ? 18 : 30
       var padB = 26
       var plotW = W - padL - padR
       var plotH = H - padT - padB
       var n = pts.length
       var maxVal = 0
+      var maxWindow = 0
       var i
       for (i = 0; i < n; i += 1) {
         var candidate = pts[i][valueKey]
         if (typeof candidate === 'number' && isFinite(candidate) && candidate > maxVal) maxVal = candidate
+        maxWindow = Math.max(maxWindow, acpPositive(pts[i].modelWindow))
       }
       var limit = !isCache && typeof props.limit === 'number' && isFinite(props.limit) && props.limit > 0 ? props.limit : 0
-      var yMax = isCache ? 100 : Math.max(limit, maxVal * 1.06, 1)
+      // A manual ACP budget can be several times the model's actual capacity.
+      var yMax = isCache ? 100 : Math.max(maxWindow || limit, maxVal * 1.06, 1)
       var xOf = function (idx) { return padL + (n <= 1 ? plotW / 2 : (idx / (n - 1)) * plotW) }
       var yOf = function (value) {
         var clamped = Math.max(0, Math.min(yMax, value))
@@ -1426,45 +1600,93 @@ window.__ModuleLoader__.load({
           fontSize: 10, fill: 'currentColor', fillOpacity: 0.62,
         }, isCache ? Math.round(tickVal) + '%' : acpFmtTokens(tickVal)))
       }
-      if (!isCache && limit > 0) {
-        var limitY = yOf(limit)
-        nodes.push(h('line', {
-          key: 'window-line', x1: padL, x2: W - padR, y1: limitY, y2: limitY,
-          stroke: 'currentColor', strokeOpacity: 0.32, strokeWidth: 1, strokeDasharray: '5 4',
-        }))
-        nodes.push(h('text', {
-          key: 'window-label', x: padL + 4, y: Math.max(padT + 10, limitY - 4),
-          fontSize: 10, fill: 'currentColor', fillOpacity: 0.58,
-        }, (props.windowLabel || '') + ' ' + acpFmtTokens(limit)))
+      var legend = []
+      function lineKey(key, label, color, style) {
+        legend.push(h('span', { className: 'acp-legend-item', key: key },
+          h('span', { className: 'acp-line-key', style: { borderTopColor: color, borderTopStyle: style }, 'aria-hidden': true }), label,
+        ))
       }
+      var sharedBudget = false
+      function referenceLine(field, label, color, dashed) {
+        // Extend each run to the midpoints between requests. Never connect a
+        // missing window across a model switch, or draw an interpolated slope.
+        var path = ''
+        for (var start = 0; start < n;) {
+          var value = pts[start][field]
+          var end = start + 1
+          while (end < n && pts[end][field] === value) end += 1
+          if (acpPositive(value)) {
+            var x1 = start === 0 ? padL : xOf(start - 0.5)
+            var x2 = end === n ? W - padR : xOf(end - 0.5)
+            path += 'M' + x1 + ' ' + yOf(value) + 'H' + x2
+          }
+          start = end
+        }
+        if (!path) return
+        var firstValue = pts[0][field]
+        if (pts.every(function (point) { return point[field] === firstValue })) {
+          if (firstValue === limit) {
+            label += ' / ' + t('dashBudgetLine')
+            sharedBudget = true
+          }
+          label += ' ' + acpExact(firstValue)
+        }
+        if (field === 'nativeThreshold' && pts.some(function (p) { return p.nativeStatus === 'estimated' })) {
+          label += ' · ' + t('dashEstimated')
+        }
+        lineKey(field, label, color, dashed ? 'dashed' : 'solid')
+        nodes.push(h('path', { key: field, d: path, fill: 'none', stroke: color, strokeWidth: dashed ? 2 : 1.4,
+          strokeDasharray: dashed ? '8 4' : undefined }, h('title', null, label)))
+      }
+      if (!isCache) {
+        lineKey('input', t('dashInput'), props.color, 'solid')
+        referenceLine('modelWindow', t('dashModelWindow'), 'currentColor', false)
+        referenceLine('nativeThreshold', t('dashNativeLine'), 'var(--acp-native)', true)
+        if (limit > 0 && limit <= yMax && !sharedBudget) {
+          lineKey('budget', t('dashBudgetLine') + ' ' + acpExact(limit), 'currentColor', 'dotted')
+          nodes.push(h('line', { key: 'budget', x1: padL, x2: W - padR, y1: yOf(limit), y2: yOf(limit),
+            stroke: 'currentColor', strokeOpacity: 0.65, strokeWidth: 1.5, strokeDasharray: '2 4' }))
+        }
+      }
+      var reminders = []
       if (!isCache && Array.isArray(props.thresholds)) {
         for (i = 0; i < props.thresholds.length; i += 1) {
           var th = props.thresholds[i]
           if (!th || typeof th.pct !== 'number' || !isFinite(th.pct) || th.pct <= 0 || limit <= 0) continue
           var thVal = th.pct * limit
-          if (thVal <= 0 || thVal > yMax) continue
+          var above = thVal > yMax
+          reminders.push(h('span', { className: 'acp-legend-item', key: th.label },
+            above ? null : h('span', { className: 'acp-line-key', style: { borderTopColor: th.color, borderTopStyle: 'dotted' }, 'aria-hidden': true }),
+            th.label + ' ' + acpFmtPct(th.pct * 100, 0) + ' · ' + acpExact(thVal) + (above ? ' (' + t('dashAboveChart') + ')' : ''),
+          ))
+          if (above) continue
           var thY = yOf(thVal)
           nodes.push(h('line', {
             key: 'threshold-' + i, x1: padL, x2: W - padR, y1: thY, y2: thY,
-            stroke: th.color || '#e7a33e', strokeOpacity: 0.55, strokeWidth: 1, strokeDasharray: '3 4',
+            stroke: th.color, strokeOpacity: 0.7, strokeWidth: 1, strokeDasharray: '2 4',
           }))
-          nodes.push(h('text', {
-            key: 'threshold-label-' + i, x: W - padR, y: Math.max(padT + 9, thY - 4),
-            textAnchor: 'end', fontSize: 10, fill: th.color || '#e7a33e',
-          }, (th.label || '') + ' ' + Math.round(th.pct * 100) + '%'))
         }
       }
       if (!isCache && Array.isArray(props.compactions)) {
+        var shown = new Set()
         for (i = 0; i < props.compactions.length; i += 1) {
           var mark = props.compactions[i]
           if (!mark || typeof mark.atPoint !== 'number') continue
           var markIdx = Math.round(mark.atPoint)
           if (markIdx < 0 || markIdx >= n) continue
           var mx = xOf(markIdx)
-          nodes.push(h('line', {
-            key: 'compaction-' + i, x1: mx, x2: mx, y1: padT, y2: padT + plotH,
-            stroke: '#e7a33e', strokeOpacity: 0.7, strokeWidth: 1, strokeDasharray: '2 3',
-          }, h('title', null, (props.compactionLabel || 'compaction') + ' · seq ' + mark.seq + ' · ' + acpFmtTokens(mark.shadowed || 0) + ' tokens')))
+          var info = acpSource(mark.source, t)
+          var family = info.family
+          if (!shown.has(family)) legend.push(acpSourceKey(family, t))
+          shown.add(family)
+          var my = family === 'dsh' ? 5 : family === 'acp' ? 14 : 23
+          var shape = family === 'acp' ? h('circle', { r: 3.5 })
+            : h('rect', { x: -3, y: -3, width: 6, height: 6, transform: family === 'dsh' ? 'rotate(45)' : undefined })
+          nodes.push(h('g', { key: 'compaction-' + i, fill: info.color, transform: 'translate(' + mx + ' ' + my + ')' },
+            h('title', null, info.label + ' · ' + t('dashHistoryCount').replace('{n}', String(mark.count || 1)) + ' · seq ' + mark.seq),
+            h('line', { y1: padT - my, y2: padT + plotH - my, stroke: info.color, strokeOpacity: 0.65,
+              strokeWidth: 1.25, strokeDasharray: family === 'dsh' ? '6 3' : '2 3' }), shape,
+          ))
         }
       }
       var lineD = ''
@@ -1475,9 +1697,9 @@ window.__ModuleLoader__.load({
       }
       var baselineY = yOf(0)
       var areaD = lineD + 'L ' + xOf(n - 1).toFixed(1) + ' ' + baselineY.toFixed(1) + ' L ' + xOf(0).toFixed(1) + ' ' + baselineY.toFixed(1) + ' Z'
-      nodes.push(h('path', { key: 'area', d: areaD, fill: props.color || '#4f8ff7', fillOpacity: 0.1, stroke: 'none' }))
+      nodes.push(h('path', { key: 'area', d: areaD, fill: props.color, fillOpacity: 0.1, stroke: 'none', pointerEvents: 'none' }))
       nodes.push(h('path', {
-        key: 'line', d: lineD, fill: 'none', stroke: props.color || '#4f8ff7',
+        key: 'line', d: lineD, fill: 'none', stroke: props.color,
         strokeWidth: 2, strokeLinejoin: 'round', strokeLinecap: 'round',
       }))
       for (i = 0; i < n; i += 1) {
@@ -1486,7 +1708,7 @@ window.__ModuleLoader__.load({
         var tip = typeof props.tooltip === 'function' ? props.tooltip(pts[i], i) : ''
         nodes.push(h('circle', {
           key: 'dot-' + i, cx: xOf(i), cy: yOf(pointVal),
-          r: i === n - 1 ? 3.3 : 2.1, fill: props.color || '#4f8ff7', stroke: 'none',
+          r: i === n - 1 ? 3.3 : 2.1, fill: props.color, stroke: 'none',
         }, h('title', null, tip)))
       }
       var first = pts[0]
@@ -1508,9 +1730,12 @@ window.__ModuleLoader__.load({
           fontSize: 10, fill: 'currentColor', fillOpacity: 0.55,
         }, acpClock(pts[midIdx] && pts[midIdx].time)))
       }
-      return h('div', { className: 'acp-chart' }, h('svg', {
-        viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': props.ariaLabel || 'chart',
-      }, nodes))
+      return h('div', { className: 'acp-chart' },
+        legend.length ? h('div', { className: 'acp-legend' }, legend) : null,
+        h('div', { className: 'acp-chart-scroll', role: 'region', tabIndex: 0, 'aria-label': props.ariaLabel },
+          h('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': props.ariaLabel }, nodes)),
+        reminders.length ? h('div', { className: 'acp-legend' }, h('strong', null, t('dashAcpReference')), reminders) : null,
+      )
     }
 
     function AcpContextDashboard(props) {
@@ -1527,16 +1752,12 @@ window.__ModuleLoader__.load({
       var busyState = React.useState(false)
       var busy = busyState[0]
       var setBusy = busyState[1]
-      var selectedState = React.useState(fixedSessionId)
-      var selectedId = selectedState[0]
+      var selectedState = React.useState(null)
+      var selectedId = fixedSessionId || selectedState[0]
       var setSelectedId = selectedState[1]
       var tickState = React.useState(0)
       var tick = tickState[0]
       var setTick = tickState[1]
-
-      React.useEffect(function () {
-        setSelectedId(fixedSessionId)
-      }, [fixedSessionId])
 
       React.useEffect(function () {
         var disposed = false
@@ -1612,12 +1833,14 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'acp-dash' }, root)
       }
       var sess = data.session
-      if (!sess) {
-        root.push(h('div', { className: 'acp-empty', key: 'no-sessions' }, t('dashNoSessions')))
+      if (!sess || (selectedId && sess.id !== selectedId)) {
+        var notice = busy ? 'dashLoading' : selectedId ? 'dashUnavailable' : 'dashNoSessions'
+        root.push(h('div', { className: 'acp-empty', key: 'no-sessions' }, t(notice)))
         return h('div', { className: 'acp-dash' }, root)
       }
       var pressure = sess.pressure || null
       var win = pressure && pressure.window ? pressure.window : null
+      var limits = sess.limits || {}
       var breakdown = sess.breakdown || null
       var stats = sess.stats || {}
       var timeline = Array.isArray(sess.timeline) ? sess.timeline : []
@@ -1633,15 +1856,26 @@ window.__ModuleLoader__.load({
       var cards = []
       cards.push(h('div', { className: 'acp-card', key: 'card-context' },
         h('div', { className: 'acp-label' }, t('dashCardContext')),
-        h('div', { className: 'acp-value' }, pressure ? acpFmtTokens(pressure.tokens) : '—'),
+        h('div', { className: 'acp-value' }, pressure ? acpExact(pressure.tokens) : '—'),
         h('div', { className: 'acp-note' }, pressure && win
-          ? t('dashUsed').replace('{pct}', acpFmtPct(pressure.usagePct)).replace('{limit}', acpFmtTokens(win.limit))
-          : t('dashNoAgent')),
+          ? t('dashUsed').replace('{pct}', acpFmtPct(pressure.usagePct)) : null),
         pressure && win
           ? h('div', { className: 'acp-progress' },
               h('span', { style: { width: Math.max(0, Math.min(100, pressure.usagePct == null ? 0 : pressure.usagePct)) + '%' } }),
             )
           : null,
+      ))
+      cards.push(h('div', { className: 'acp-card', key: 'card-model' },
+        h('div', { className: 'acp-label' }, t('dashModelWindow')),
+        h('div', { className: 'acp-value' }, limits.modelWindow == null ? t('dashUnknown') : acpExact(limits.modelWindow)),
+        h('div', { className: 'acp-note' }, t('dashNativeLine') + ' ', h('strong', null, acpNativeLabel(limits, t))),
+      ))
+      cards.push(h('div', { className: 'acp-card', key: 'card-window' },
+        h('div', { className: 'acp-label' }, t('dashCardWindow')),
+        h('div', { className: 'acp-value' }, win ? acpExact(win.limit) : '—'),
+        h('div', { className: 'acp-note' }, !win ? null : win.source === 'explicit' ? t('dashManual')
+          : win.source === 'default' ? t('dashFallback')
+          : t('dashWindowNote').replace('{raw}', acpExact(win.rawLimit)).replace('{reserved}', acpExact(win.outputReserved))),
       ))
       cards.push(h('div', { className: 'acp-card', key: 'card-blocks' },
         h('div', { className: 'acp-label' }, t('dashCardBlock')),
@@ -1669,46 +1903,55 @@ window.__ModuleLoader__.load({
         h('div', { className: 'acp-value' }, latestHit == null ? '—' : latestHit.toFixed(1) + '%'),
         h('div', { className: 'acp-note' }, t('dashCacheNote').replace('{avg}', avgHit == null ? '—' : avgHit.toFixed(1) + '%')),
       ))
-      cards.push(h('div', { className: 'acp-card', key: 'card-window' },
-        h('div', { className: 'acp-label' }, t('dashCardWindow')),
-        h('div', { className: 'acp-value' }, win ? acpFmtTokens(win.rawLimit) : '—'),
-        h('div', { className: 'acp-note' }, win
-          ? t('dashWindowNote').replace('{raw}', acpFmtTokens(win.rawLimit)).replace('{reserved}', acpFmtTokens(win.outputReserved))
-          : t('dashNoAgent')),
-      ))
       root.push(h('div', { className: 'acp-cards', key: 'cards' }, cards))
 
       var thresholds = []
       if (pressure && pressure.thresholds && win) {
         thresholds = [
-          { pct: pressure.thresholds.minPct, label: t('dashThresholdMin'), color: '#34b37a' },
-          { pct: pressure.thresholds.maxPct, label: t('dashThresholdMax'), color: '#e7a33e' },
-          { pct: pressure.thresholds.emergencyPct, label: t('dashThresholdEmergency'), color: '#ef6a5b' },
+          { pct: pressure.thresholds.minPct, label: t('dashThresholdMin'), color: 'var(--acp-tool)' },
+          { pct: pressure.thresholds.maxPct, label: t('dashThresholdMax'), color: 'var(--acp-native)' },
+          { pct: pressure.thresholds.emergencyPct, label: t('dashThresholdEmergency'), color: 'var(--dsw-alias-state-error-primary,currentColor)' },
         ]
       }
       if (timeline.length > 0) {
         var lastPoint = timeline[timeline.length - 1]
+        var firstRequest = (sess.totalPoints || timeline.length) - timeline.length + 1
+        var sources = timeline.map(function () { return [] })
+        compactions.forEach(function (mark) {
+          if (sources[mark.atPoint]) sources[mark.atPoint].push(acpSource(mark.source, t).label + ' × ' + (mark.count || 1))
+        })
         root.push(h('section', { className: 'acp-panel', key: 'chart-context' },
           h('div', { className: 'acp-panel-head' },
             h('h2', null, t('dashChartTitle')),
-            h('span', { className: 'acp-sub' }, t('dashChartNote')),
+            h('span', { className: 'acp-sub' }, t('dashChartNote').replace('{n}', String(timeline.length))),
           ),
           h(AcpLineChart, {
-            points: timeline, valueKey: 'tokens', kind: 'context',
+            t: t, points: timeline, valueKey: 'tokens', kind: 'context',
             limit: win ? win.limit : 0, thresholds: thresholds, compactions: compactions,
-            color: '#4f8ff7', windowLabel: t('dashCardWindow'), compactionLabel: t('dashCompactionShort'),
+            color: 'var(--acp-input)',
             ariaLabel: t('dashChartTitle'),
-            tooltip: function (point) {
-              return acpClock(point.time) + ' · ' + acpFmtTokens(point.tokens) + ' tokens'
+            tooltip: function (point, i) {
+              return '#' + (firstRequest + i) + ' · ' + acpClock(point.time) + ' · ' + t('dashInput') + ' ' + acpExact(point.tokens)
                 + (point.hitPct == null ? '' : ' · ' + t('dashCardCache') + ' ' + point.hitPct.toFixed(1) + '%')
+                + '\n' + t('dashModelWindow') + ' ' + acpExact(point.modelWindow) + ' · ' + t('dashNativeLine') + ' ' + acpNativeLabel(point, t)
+                + (sources[i].length ? '\n' + sources[i].join(' · ') : '')
             },
           }),
           h('div', { className: 'acp-chart-meta' },
             t('dashChartFooter')
               .replace('{n}', String(sess.totalPoints || timeline.length))
-              .replace('{peak}', acpFmtTokens(stats.peakTokens || 0))
-              .replace('{latest}', acpFmtTokens(lastPoint ? lastPoint.tokens : 0))
+              .replace('{peak}', acpExact(stats.peakTokens))
+              .replace('{latest}', acpExact(lastPoint.tokens))
               .replace('{saved}', acpFmtTokens(totalSaved)),
+          ),
+          h('div', { className: 'acp-sub' }, t('dashNativeNote')),
+          h('details', null, h('summary', null, t('dashViewRequests')),
+            acpDataTable(t('dashViewRequests'), ['dashRequestIndex', 'dashTime', 'dashInput', 'dashModelWindow', 'dashNativeLine', 'dashBeforeRequest'].map(function (key) { return t(key) }),
+              timeline.map(function (point, i) {
+                return h('tr', { key: point.seq }, h('th', { scope: 'row' }, '#' + (firstRequest + i)),
+                  h('td', null, acpClock(point.time)), h('td', null, acpExact(point.tokens)), h('td', null, acpExact(point.modelWindow)),
+                  h('td', null, acpNativeLabel(point, t)), h('td', null, sources[i].join(' · ') || '—'))
+              }), 'requests'),
           ),
         ))
       } else {
@@ -1717,6 +1960,9 @@ window.__ModuleLoader__.load({
           h('div', { className: 'acp-chart-empty' }, t('dashChartEmpty')),
         ))
       }
+      root.push(Array.isArray(sess.history)
+        ? h(AcpCompactionHistory, { key: 'history-' + sess.id, history: sess.history, t: t })
+        : h('div', { className: 'acp-notice', key: 'history-legacy' }, t('dashHistoryLegacy')))
       var cachePoints = timeline.filter(function (point) {
         return typeof point.hitPct === 'number' && isFinite(point.hitPct)
       })
@@ -1728,7 +1974,7 @@ window.__ModuleLoader__.load({
           ),
           h(AcpLineChart, {
             points: cachePoints, valueKey: 'hitPct', kind: 'cache', limit: 100,
-            color: '#34b37a', ariaLabel: t('dashChartCacheTitle'),
+            color: 'var(--acp-tool)', ariaLabel: t('dashChartCacheTitle'),
             tooltip: function (point) {
               return acpClock(point.time) + ' · ' + t('dashCardCache') + ' ' + point.hitPct.toFixed(1) + '% · ' + acpFmtTokens(point.tokens) + ' tokens'
             },
@@ -1863,7 +2109,7 @@ window.__ModuleLoader__.load({
         });
       }, NS + ':settings-section');
 
-      // Context Insights: sidebar entry + main page + per-session Context tab.
+      // Context Insights: per-session conversation tab.
       // All values come from the host's local RPC; this UI never calls a model.
       function requestDashboard(payload) {
         return Promise.resolve(ctx.connection.rpc.call('/dsh-proactive-compaction', 'api', payload, AbortSignal.timeout(8000)))
@@ -1879,7 +2125,7 @@ window.__ModuleLoader__.load({
       }
       function ContextDashboardTab(slotProps) {
         var sessionId = slotProps && typeof slotProps.sessionId === 'string' ? slotProps.sessionId : null
-        return React.createElement(AcpContextDashboard, { t: t, request: requestDashboard, sessionId: sessionId })
+        return React.createElement(AcpContextDashboard, { key: sessionId, t: t, request: requestDashboard, sessionId: sessionId })
       }
       // Conversation-area top tab (same slot the upstream proxy plugin used for
       // its Context tab): keeps the left sidebar lean. No separate sidebar

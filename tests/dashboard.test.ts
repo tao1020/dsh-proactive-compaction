@@ -4,6 +4,8 @@ import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { defaultCountTokens } from 'acp-kernel'
 import AcpCompactionEngine from '../src/index.ts'
+import { encodeAcpBlockLedger, isPluginWrittenCompaction } from '../src/block-ledger.ts'
+import { overflowMarkerSummary } from '../src/messages.ts'
 import {
   buildSessionTimeline,
   collectDashboardSnapshot,
@@ -48,17 +50,135 @@ test('dashboard timeline caps the chart window and adjusts compaction marks', ()
   assert.equal(timeline.points[0]!.tokens, 20)
   // The early compaction fell outside the retained window and must not clamp onto point 0.
   assert.equal(timeline.compactions.length, 0)
+  assert.equal(timeline.history.length, 1)
+  assert.equal(timeline.history[0]!.afterRequest, 6)
+})
+
+test('dashboard uses each recorded route and the exact native model policy, never a previous window', () => {
+  const config = {
+    auto: true, thresholdRatio: 0.9, headroomTokens: 32768,
+    modelPolicies: [
+      { provider: 'p', model: 'a', thresholdRatio: 0.75 },
+      { provider: 'p', model: 'b', headroomTokens: 1000 },
+    ],
+  }
+  const events: unknown[] = []
+  function request(provider: string, model: string, contextWindow?: number) {
+    events.push({ type: 'request/context', data: { provider, model, contextWindow } })
+    events.push(usageEvent(events.length, 1000, { inputTokens: 1200 }))
+  }
+  request('other', 'a', 258400)
+  request('p', 'a', 200001)
+  request('p', 'b', 100001)
+  request('p', 'c')
+  request('p', 'c', 32000)
+  events.push({ type: 'request/context', data: { provider: 'p', model: 'new', contextWindow: 500000 } })
+  const result = buildSessionTimeline(events as never, config)
+  assert.deepEqual(result.points.map(p => [p.modelWindow, p.nativeThreshold, p.nativeStatus]), [
+    [258400, 225632, 'current'], [200001, 150000, 'current'], [100001, 90000, 'current'],
+    [null, null, 'unknown'], [32000, null, 'unknown'],
+  ])
+  assert.deepEqual(result.limits, { modelWindow: 500000, nativeThreshold: 450000, nativeStatus: 'current' })
+  assert.deepEqual(buildSessionTimeline(events as never).limits, { ...result.limits, nativeStatus: 'estimated' })
+  assert.deepEqual(buildSessionTimeline(events as never, { auto: false }).limits,
+    { modelWindow: 500000, nativeThreshold: null, nativeStatus: 'disabled' })
+  assert.equal(buildSessionTimeline(events as never, { ...config, headroomTokens: -1 }).limits.nativeThreshold, null)
+  assert.equal(buildSessionTimeline(events as never, { auto: true }).limits.nativeStatus, 'unknown')
+  const small = [{ type: 'request/context', data: { provider: 'p', model: 's', contextWindow: 40000 } }] as never
+  const largeTail = { ...config, retainTail: true, retainTokens: 8192 }
+  assert.equal(buildSessionTimeline(small, largeTail).limits.nativeThreshold, null)
+  assert.equal(buildSessionTimeline(small, { ...largeTail, modelPolicies: [{ provider: 'p', model: 's', retainRatio: 0.1 }] }).limits.nativeThreshold, 7232)
+  assert.equal(buildSessionTimeline(small, { ...config, summarizationProvider: '', minSummaryTokens: 24577 }).limits.nativeThreshold, null)
+  assert.equal(buildSessionTimeline(small, { ...config, summarizationProvider: '', minSummaryTokens: 24576 }).limits.nativeThreshold, 7232)
+})
+
+const preamble = 'This is an automatically generated checkpoint condensing an earlier span of the conversation to free up context.'
+function checkpoint(compactionId: string, text = preamble, sourceCommandId?: string) {
+  return { type: 'user/message', data: {
+    role: 'user', content: [{ type: 'text', text }], source: { kind: 'compact-checkpoint', compactionId, sourceCommandId },
+  } }
+}
+
+function summary(seq: number, data: Record<string, unknown> = {}) {
+  return { type: 'compaction/summary', seq, time: 1000 + seq, data: {
+    compactionId: 'c' + seq, summary: [{ type: 'text', text: 'private summary' }], shadowedTokenCount: 100, ...data,
+  } }
+}
+
+test('dashboard groups only visible marks; every source retains its own row and adjacent metered inputs', () => {
+  const ledger = encodeAcpBlockLedger({ kernelBlockId: 'b1' })
+  const events = [
+    summary(0),
+    usageEvent(1, 1000, { inputTokens: 80, cacheReadTokens: 20 }),
+    summary(2, { rawOutput: ledger }),
+    summary(3, { rawOutput: encodeAcpBlockLedger({}) }),
+    { type: 'command/run', data: { name: 'acp-prune', commandId: 'cmd', args: ' compress 1 2 note' } },
+    { type: 'compaction/start', data: { compactionId: 'c6' } },
+    summary(6, { rawOutput: encodeAcpBlockLedger({ tier: 1 }) }),
+    summary(7, { rawOutput: encodeAcpBlockLedger({ kernelBlockId: 'b2', topic: 'context-overflow recovery' }),
+      summary: [{ type: 'text', text: overflowMarkerSummary(3) }] }),
+    summary(8, { llmStreamCall: true }), checkpoint('c8'),
+    summary(10), checkpoint('c10', preamble, 'cmd2'),
+    summary(12, { llmStreamCall: true }), checkpoint('wrong'),
+    summary(14), checkpoint('c14', 'ordinary text'),
+    usageEvent(16, 1600, { outputTokens: 42 }),
+    usageEvent(17, 1700, { inputTokens: 10, cacheWriteTokens: 15 }),
+    summary(18, { tier: 2 }),
+  ]
+  const { history, compactions, foldCount } = buildSessionTimeline(events as never)
+  assert.equal(foldCount, 10)
+  assert.deepEqual(history.map(h => h.source), [
+    'unknown', 'acp-tool', 'acp', 'acp-command', 'acp-overflow', 'dsh', 'dsh-command', 'unknown', 'unknown', 'acp',
+  ])
+  assert.deepEqual(compactions.map(m => [m.atPoint, m.source, m.count, m.shadowed]), [
+    [0, 'unknown', 1, 100], [1, 'acp', 4, 400], [1, 'dsh', 2, 200], [1, 'unknown', 2, 200],
+  ])
+  assert.equal(history[0]!.beforeTokens, null)
+  assert.equal(history[0]!.afterTokens, 100)
+  assert.ok(history.slice(1, -1).every(h => h.afterRequest === 1 && h.beforeTokens === 100 && h.afterTokens === 25))
+  assert.deepEqual(history.at(-1), { seq: 18, time: 1018, source: 'acp', afterRequest: 2, beforeTokens: 25, afterTokens: null })
+  assert.doesNotMatch(JSON.stringify(history), /private summary|rawOutput|kernelBlockId|compactionId/)
+  assert.equal(isPluginWrittenCompaction({}), true, 'replay still accepts missing legacy rawOutput')
+  assert.equal(isPluginWrittenCompaction({ rawOutput: encodeAcpBlockLedger({}) }), true)
+  assert.equal(isPluginWrittenCompaction({ rawOutput: [{ type: 'text', text: 'not a ledger' }] }), false)
+})
+
+test('dashboard retains more than 40 marks and does not clamp a pending summary to the last request', () => {
+  const events: unknown[] = []
+  for (let i = 0; i < 125; i++) {
+    events.push(usageEvent(i * 2, i, { inputTokens: i + 1 }), summary(i * 2 + 1, { kernelBlockId: 'b' + i }))
+  }
+  const result = buildSessionTimeline(events as never)
+  assert.equal(result.history.length, 125)
+  assert.equal(result.compactions.length, 120)
+  assert.equal(result.compactions[0]!.seq, 9)
+  assert.equal(result.compactions[0]!.atPoint, 0)
+  assert.equal(result.compactions.at(-1)!.seq, 247)
+  assert.equal(result.history.at(-1)!.afterTokens, null)
+})
+
+test('dashboard refuses to infer the trigger from summary text or an unrelated command', () => {
+  const events = [
+    summary(1, { summary: overflowMarkerSummary(1), rawOutput: encodeAcpBlockLedger({ kernelBlockId: 'b1' }) }),
+    { type: 'command/run', data: { name: 'acp-prune', args: 'compress 1 3 note' } },
+    { type: 'compaction/start', data: { compactionId: 'other' } },
+    summary(4, { rawOutput: encodeAcpBlockLedger({}) }),
+    summary(5, { summary: preamble, rawOutput: [{ type: 'text', text: preamble }] }),
+    summary(6, { sourceCommandId: 'cmd' }), checkpoint('c6'),
+  ]
+  assert.deepEqual(buildSessionTimeline(events as never).history.map(row => row.source), ['acp-tool', 'acp', 'unknown', 'dsh-command'])
 })
 
 test('dashboard snapshot exposes live pressure, window and history without model calls', async () => {
   const ctx = new Context()
   const engine = new AcpCompactionEngine(ctx, { modelContextLimit: 100000, userVerbatimKeep: 1, coreOverrides: { userVerbatimKeep: 1 } })
   const session = buildTextSession(8)
+  let service: unknown = engine
   const agent = {
     id: session.id,
     session,
     options: { provider: 'test-provider', model: 'test-model' },
-    ctx,
+    ctx: { get: (name: string) => name === 'compaction' ? service : ctx.get(name as never) },
   } as unknown as Agent
   const hostCtx = {
     get(name: string) {
@@ -76,6 +196,35 @@ test('dashboard snapshot exposes live pressure, window and history without model
   assert.equal(snapshot.session!.pressure!.window.limit, 100000)
   assert.ok(snapshot.session!.pressure!.thresholds.maxPct > 0)
   assert.equal(snapshot.session!.totalPoints, 0)
+  assert.equal(snapshot.session!.limits.modelWindow, null, 'manual ACP budget is not a model window')
+  session.append('request/context', { provider: 'test-provider', model: 'test-model', contextWindow: 258400 })
+  const before = session.snapshotEvents().length
+  const acpOnly = await collectDashboardSnapshot(hostCtx, engine.env)
+  assert.deepEqual(acpOnly.session!.limits, { modelWindow: 258400, nativeThreshold: null, nativeStatus: 'disabled' })
+  service = { config: { auto: true, thresholdRatio: 0.7, headroomTokens: 1000 } }
+  const native = await collectDashboardSnapshot(hostCtx, engine.env)
+  assert.equal(native.session!.pressure?.window.limit, 100000)
+  assert.deepEqual(native.session!.limits, { modelWindow: 258400, nativeThreshold: 180880, nativeStatus: 'current' })
+  service = { config: { auto: true, modelPolicies: [{ get provider() { throw new Error('unavailable') } }] } }
+  const unavailable = await collectDashboardSnapshot(hostCtx, engine.env)
+  assert.deepEqual(unavailable.session!.limits, { modelWindow: 258400, nativeThreshold: 225632, nativeStatus: 'estimated' })
+  assert.equal((await collectDashboardSnapshot(hostCtx, engine.env, 'closed')).session, null, 'reject a different session from get()')
+  assert.equal(session.snapshotEvents().length, before)
+})
+
+test('dashboard keeps metered history without a live agent but never substitutes another session', async () => {
+  const engine = new AcpCompactionEngine(new Context(), {})
+  const session = buildTextSession(2)
+  session.append('request/context', { provider: 'p', model: 'm', contextWindow: 200000 })
+  const sessions = { list: () => [session], get: () => { throw new Error('closed') } }
+  const ctx = { get: (name: string) => name === 'sessions' ? sessions : undefined } as unknown as Context
+  const result = await collectDashboardSnapshot(ctx, engine.env, String(session.id))
+  assert.equal(result.session!.pressure, null)
+  assert.equal(result.session!.limits.nativeStatus, 'estimated')
+  assert.equal(result.session!.limits.modelWindow, 200000)
+  const closed = await collectDashboardSnapshot(ctx, engine.env, 'closed')
+  assert.equal(closed.selectedId, null)
+  assert.equal(closed.session, null)
 })
 
 test('dashboard RPC is owner-only, bounded and delegates the selected session', async () => {
