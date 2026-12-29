@@ -240,7 +240,7 @@ test('M3: acp_status drilldown passes scope/view/tool/sort/limit to the kernel r
 
 // DSH publishes the assistant message before executing tools. Calling execute()
 // on a finished conversation misses the interval when every result is pending.
-function startToolStep(session: Session, name: 'acp_status' | 'compress', args: object, parallel = false) {
+function startToolStep(session: Session, name: 'acp_status' | 'compress' | 'run_code', args: object, parallel = false) {
   const step = { turn: 1, step: 17 }
   const calls: ToolCallBlock[] = [
     { type: 'tool-call', id: ToolCallId('call-acp'), name, arguments: JSON.stringify(args) },
@@ -284,6 +284,37 @@ for (const parallel of [false, true]) {
     }
     assert.equal(stripOrphanedSurfaceToolMessages(session), 0, 'next pre-step keeps all results')
     assert.deepEqual(session.surface.nodes.slice(-visible.length), visible)
+  })
+}
+
+for (const nested of [false, true]) {
+  test(`M3: only direct compress results need hiding (PTC=${nested})`, async () => {
+    const session = Session.create('compress-result')
+    appendTurn(session, 1)
+    appendUser(session, longText('request', 1))
+    for (let i = 2; i <= 12; i++) appendAssistant(session, longText('message', i), 1, i)
+    const env = makeEnv()
+    const args = { content: [{ startSeq: 2, endSeq: 5, summary: 'Authentication uses short-lived JWTs with refresh tokens stored in Redis for 30 days.' }] }
+    const { callSeq, calls, step } = nested
+      ? startToolStep(session, 'run_code', { code: 'await compress(' + JSON.stringify(args) + ')', description: 'Compress history' })
+      : startToolStep(session, 'compress', args)
+    const rootCallId = calls[0]!.id
+    const exec = fakeExec(session, {
+      rootCallId,
+      callId: nested ? ToolCallId(`${rootCallId}:ptc:1`) : rootCallId,
+      ...(nested ? { parent: { token: Symbol('parent') as ToolRunContext['token'], host: undefined } } : {}),
+    })
+    const result = await toolOf(env, 'compress').execute(args, exec)
+    assert.match((result as { text: string }).text, /Compressed 1 block/)
+    assert.deepEqual([...env.compressCallIdsToHide!], nested ? [] : [rootCallId])
+    if (nested) {
+      const entry = session.append('tool/result', {
+        ...step,
+        message: createToolResultMessage({ callId: rootCallId, content: [{ type: 'text', text: 'done' }], isError: false }),
+      }, { surfaceOp: 'append' })
+      assert.equal(stripOrphanedSurfaceToolMessages(session), 0)
+      assert.deepEqual(session.surface.nodes.slice(-2), [callSeq, entry.seq])
+    }
   })
 }
 

@@ -4,9 +4,11 @@ A context-compaction backend for [DeepSeek Harness](https://github.com/deepseek-
 
 Forked early on from [ranxianglei/billion-context](https://github.com/ranxianglei/billion-context) and maintained independently here since. The code in `kernel/` is based on [acp-kernel](https://github.com/ranxianglei/acp-kernel). The DeepSeek Harness adapter layer (`src/`) is original work in this repo.
 
-> Version 0.13.0, still under development; DeepSeek Harness itself is also in public beta. Not for production use — later versions may introduce breaking changes.
+> Version 0.13.1, still under development; DeepSeek Harness itself is also in public beta. Not for production use — later versions may introduce breaking changes.
 
 [中文](./README.md)
+
+DSH `0.4.1-alpha.1` defaults to programmatic tool calls (PTC). When `run_code` calls `compress`, the plugin keeps the program result and no longer waits for a separate compression result. Direct calls on `0.4.0-rc.1` are unchanged.
 
 ## How this differs from the host's built-in compaction
 
@@ -24,7 +26,7 @@ The one exception: when the provider explicitly reports that the context window 
 Requires Node >= 20. Verified on this machine with DSH 0.4.0-alpha.1; earlier DSH lines have not been verified here, and the peer range stays on `>=0.4.0-alpha.1 <0.5.0-0`. New versions of this fork are installed from a GitHub tag (the npm package of the same name is still published by upstream). The bundle needs no manual configuration:
 
 ```bash
-dsh plugin --profile web add github:tao1020/dsh-proactive-compaction#v0.13.0
+dsh plugin --profile web add github:tao1020/dsh-proactive-compaction#v0.13.1
 ```
 
 This adds the package and [cordis.patch.yml](cordis.patch.yml) to the profile's composition layer. The patch does two things: it disables `compaction-basic` (a realm can host only one `ctx.compaction` backend), and it mounts this engine on the host plane, so the four tools below, the `/acp-prune` command, nudges, and the prompt section apply to every mode in that profile.
@@ -46,7 +48,7 @@ Install prerequisites, custom composition lines, and verification steps are in [
 
 ### Optional Rust acceleration
 
-Starting with `v0.13.0`, Rust can speed up history searches, selected long-session checks and CJK token estimates without changing compression rules or session formats. **The Git install above runs TypeScript and does not include the addon.** For Rust, use the [release package](https://github.com/tao1020/dsh-proactive-compaction/releases/tag/v0.13.0) for your OS and architecture, or build the plugin and addon from the same commit.
+Starting with `v0.13.0`, Rust can speed up history searches, selected long-session checks and CJK token estimates without changing compression rules or session formats. **The Git install above runs TypeScript and does not include the addon.** For Rust, use the [release package](https://github.com/tao1020/dsh-proactive-compaction/releases/tag/v0.13.1) for your OS and architecture, or build the plugin and addon from the same commit.
 
 The default `ACP_NATIVE=auto` falls back to TypeScript if the addon is missing or a call throws. To disable it, set `ACP_NATIVE=off` before restarting the DSH process. See [setup and verification](docs/INSTALL.md) and [measurements and limitations](docs/native-core-design.md).
 
