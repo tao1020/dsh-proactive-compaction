@@ -12386,7 +12386,7 @@ async function handleCompress(env, args, exec) {
     return { text: `compress failed: ${applied.result.errors.join("; ")}` };
   }
   env.store.set(session, applied.state);
-  if (applied.result.blocksCreated > 0) {
+  if (applied.result.blocksCreated > 0 && !exec.parent) {
     env.compressCallIdsToHide?.add(exec.callId);
   }
   const previousIds = new Set(turn.state.blocks.map((block) => block.blockId));

@@ -12,7 +12,7 @@
  */
 import type { CoreMessage, MessageProvenance } from 'acp-kernel';
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session';
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
     interface MessageSourceMap {
         acpNudge: {
             kind: 'plugin:acp-nudge';
