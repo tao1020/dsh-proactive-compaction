@@ -23,17 +23,9 @@ import { claimSplicedEvent, eventAlreadyTraced, messageAlreadyTraced, traceEnabl
 // MessageSourceMap predates V4 admission, so register this plugin's two
 // producer kinds on its documented merge-extensibility seam ("plugins add
 // their own kinds"). Type-level only — no runtime effect.
-// The target MUST be the package ROOT specifier '@deepseek-ai/dsh-llm' —
-// the same spelling dsh-compaction uses for its 'compact-checkpoint' member
-// (0.2.0 line). The map lives on the ROOT module as of the 0.2.0 line (the
-// `/message` subpath export is gone; dsh-compaction itself augments the
-// root), and under tsgo (typescript 7) augmenting the '/message' subpath
-// splits the MessageSourceMap symbol, so the host packages' root-spelled
-// augmentations stop merging into it and the checkpoint write fails
-// typecheck with TS2322. The root spelling is also what the pre-0.2.0 lines
-// need (measured green on the 0.1.5-rc.2 baseline too), so it is the one
-// spelling that serves every admitted line.
-declare module '@deepseek-ai/dsh-llm' {
+// Match dsh-compaction's /types entry. On 0.4.0-rc.1 and 0.4.1-alpha.1
+// merging at the package root leaves these sources out of MessageSource.
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     acpNudge: { kind: 'plugin:acp-nudge' }
     acpPrune: { kind: 'plugin:dsh-proactive-compaction' }

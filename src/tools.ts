@@ -1103,7 +1103,9 @@ async function handleCompress(env: ToolEnvironment, args: CompressArgs, exec: To
     return { text: `compress failed: ${applied.result.errors.join('; ')}` }
   }
   env.store.set(session, applied.state)
-  if (applied.result.blocksCreated > 0) {
+  // PTC logs only the outer run_code result on the surface. A nested ID
+  // would stay in this set forever, and hiding the parent would lose sibling output.
+  if (applied.result.blocksCreated > 0 && !exec.parent) {
     // Hide this compress call/result after the tool result lands, so the
     // compaction summary never sits between an assistant tool_calls block and
     // its tool response (strict providers reject that sequence).

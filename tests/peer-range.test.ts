@@ -55,7 +55,7 @@ for (const peerName of [...seamPeers, ...staticPeers]) {
     assert.equal(peerRange, RANGE)
     for (const v of [
       '0.4.0-alpha.1', '0.4.0-alpha.2', '0.4.0-alpha.999', '0.4.0-rc.1',
-      '0.4.0', '0.4.1', '0.4.9',
+      '0.4.0', '0.4.1-alpha.1', '0.4.1', '0.4.9',
     ]) {
       assert.equal(
         semver.satisfies(v, peerRange, { includePrerelease: true }),
@@ -102,7 +102,7 @@ test('every declared DSH peer range admits the 0.4.0-alpha.1 host', () => {
 test('engines.dsh admits the running 0.4.0-alpha.1 host and stays on the 0.4 line', () => {
   const range = pkg.engines.dsh
   assert.equal(range, '^0.4.0-alpha.1')
-  for (const v of ['0.4.0-alpha.1', '0.4.0-alpha.2', '0.4.0-rc.1', '0.4.0', '0.4.7']) {
+  for (const v of ['0.4.0-alpha.1', '0.4.0-alpha.2', '0.4.0-rc.1', '0.4.0', '0.4.1-alpha.1', '0.4.7']) {
     assert.equal(semver.satisfies(v, range, { includePrerelease: true }), true, `${v} accepted`)
   }
   for (const v of ['0.3.0', '0.3.0-rc.1', '0.4.0-0', '0.4.0-alpha.0', '0.5.0', '0.5.0-0']) {
@@ -114,6 +114,8 @@ test('cordis and schemastery peer ranges admit the 0.4 host line', () => {
   for (const [name, version] of [
     ['@deepseek-ai/cordis', '4.2.2-alpha.3'],
     ['@deepseek-ai/schemastery', '3.20.2-alpha.3'],
+    ['@deepseek-ai/cordis', '4.3.1-alpha.1'],
+    ['@deepseek-ai/schemastery', '3.21.1-alpha.1'],
   ] as const) {
     const range = pkg.peerDependencies[name]
     assert.equal(typeof range, 'string', `${name} must be a peer`)

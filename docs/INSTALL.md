@@ -8,10 +8,10 @@
 
 ### 普通安装（变更）
 
-以下命令会给 `web` 配置安装本仓库的 `v0.13.0`。**Git 安装使用 TypeScript，不含原生库，也不需要本地编译。** 要撤销安装，请用 DSH 插件管理器移除该包。npm 上的同名包由上游维护。
+以下命令会给 `web` 配置安装本仓库的 `v0.13.1`。**Git 安装使用 TypeScript，不含原生库，也不需要本地编译。** 要撤销安装，请用 DSH 插件管理器移除该包。npm 上的同名包由上游维护。
 
 ```bash
-dsh plugin --profile web add github:tao1020/dsh-proactive-compaction#v0.13.0
+dsh plugin --profile web add github:tao1020/dsh-proactive-compaction#v0.13.1
 ```
 
 重启 DSH，然后在新会话里运行 `/acp-prune status`。能看见块账本说明插件已挂载，不代表已加载 Rust。插件自带[组合补丁](../cordis.patch.yml)，会禁用同一作用域的 `compaction-basic` 并挂载 ACP，不需要手写组合行。要调整提醒阈值，请用 `/acp-prune config`。
@@ -20,12 +20,12 @@ dsh plugin --profile web add github:tao1020/dsh-proactive-compaction#v0.13.0
 
 只能使用可信来源的原生库。它与 DSH 在同一进程内运行。插件代码和原生库必须来自同一提交，平台、架构和系统运行库也要与 DSH 使用的 Node.js 匹配。普通 Git 安装不会下载或编译原生库。
 
-**方式 A：使用预编译包。** 在 [GitHub Release](https://github.com/tao1020/dsh-proactive-compaction/releases/tag/v0.13.0) 下载与平台和架构匹配的 `.tgz` 和 `SHA256SUMS`。不带平台名的是普通包。也可从已审核提交的 GitHub Actions 下载 `acp-native-<OS>-<ARCH>` 并解压。校验和只能发现内容变化，不能证明发布者可信。
+**方式 A：使用预编译包。** 在 [GitHub Release](https://github.com/tao1020/dsh-proactive-compaction/releases/tag/v0.13.1) 下载与平台和架构匹配的 `.tgz` 和 `SHA256SUMS`。不带平台名的是普通包。也可从已审核提交的 GitHub Actions 下载 `acp-native-<OS>-<ARCH>` 并解压。校验和只能发现内容变化，不能证明发布者可信。
 
 在下载目录中核对校验和（只读，以下命令适用于 macOS 或装有 `shasum` 的系统）。从 Release 只下载一个包时，确认输出中该文件名后为 `OK`；下例以 macOS arm64 为例：
 
 ```bash
-grep '  dsh-proactive-compaction-0\.13\.0-darwin-arm64\.tgz$' SHA256SUMS | shasum -a 256 -c -
+grep '  dsh-proactive-compaction-0\.13\.1-darwin-arm64\.tgz$' SHA256SUMS | shasum -a 256 -c -
 ```
 
 如果下载的是完整的 Actions 产物，在解压目录里运行：

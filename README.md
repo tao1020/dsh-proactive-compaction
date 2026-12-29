@@ -4,9 +4,11 @@
 
 早期 fork 自 [ranxianglei/billion-context](https://github.com/ranxianglei/billion-context)，此后由本仓独立维护。`kernel/` 基于 [acp-kernel](https://github.com/ranxianglei/acp-kernel)，DeepSeek Harness 适配层（`src/`）为原创。
 
-> 当前版本 0.13.0，仍在开发中；DeepSeek Harness 自身也处于公开测试版。请勿用于生产环境，后续版本可能有破坏性变更。
+> 当前版本 0.13.1，仍在开发中；DeepSeek Harness 自身也处于公开测试版。请勿用于生产环境，后续版本可能有破坏性变更。
 
 [English](./README.en.md)
+
+DSH `0.4.1-alpha.1` 默认使用智能体模式（PTC）。通过 `run_code` 调用 `compress` 时，插件保留整个程序的结果，不再等待单独的压缩结果。`0.4.0-rc.1` 的直接调用方式不变。
 
 ## 和宿主自带压缩的区别
 
@@ -24,7 +26,7 @@ DeepSeek Harness 自带的 `compaction-basic` 在用量到阈值时自动生成�
 需要 Node >= 20。适配 DSH 0.4.0-alpha.1（本机验证可用）；更早的 DSH 线没有在本机验证过，peer 范围只开 `>=0.4.0-alpha.1 <0.5.0-0`。本 fork 的新版本通过 GitHub 标签安装（npm 上的同名包仍由上游发布）；推荐用 bundle，装完不用手工配置：
 
 ```bash
-dsh plugin --profile web add github:tao1020/dsh-proactive-compaction#v0.13.0
+dsh plugin --profile web add github:tao1020/dsh-proactive-compaction#v0.13.1
 ```
 
 这条命令会把包和 [cordis.patch.yml](cordis.patch.yml) 挂进该 profile 的组合层。补丁做两件事：禁用 `compaction-basic`（同一 realm 只能有一个 `ctx.compaction` 后端），以及把本引擎挂到 host 平面——下面四个工具、`/acp-prune` 命令、nudge 和提示词段对该 profile 的所有模式生效。
@@ -46,7 +48,7 @@ dsh plugin --profile web add github:tao1020/dsh-proactive-compaction#v0.13.0
 
 ### 可选的 Rust 加速
 
-从 `v0.13.0` 起，Rust 可加速历史搜索、部分长会话检查和中日韩文本的 token 估算，不改变压缩规则或会话格式。**上面的 Git 安装不含原生库，使用 TypeScript。** 要启用 Rust，请选择[该版本](https://github.com/tao1020/dsh-proactive-compaction/releases/tag/v0.13.0)中与平台和架构匹配的加速包，或从同一提交构建插件和原生库。
+从 `v0.13.0` 起，Rust 可加速历史搜索、部分长会话检查和中日韩文本的 token 估算，不改变压缩规则或会话格式。**上面的 Git 安装不含原生库，使用 TypeScript。** 要启用 Rust，请选择[该版本](https://github.com/tao1020/dsh-proactive-compaction/releases/tag/v0.13.1)中与平台和架构匹配的加速包，或从同一提交构建插件和原生库。
 
 默认 `ACP_NATIVE=auto`，缺库或调用抛错时改用 TypeScript。要关闭加速，在启动 DSH 前设置 `ACP_NATIVE=off` 并重启进程。详见[安装和验证](docs/INSTALL.md)及[实测结果与限制](docs/native-core-design.md)。
 
