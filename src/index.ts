@@ -219,6 +219,8 @@ export interface AcpConfig {
    * The engine default is 0.85, capped at 90% of a known native line.
    */
   readonly nudgeEmergencyThresholdPct?: number
+  /** Follow the native threshold exactly when available; otherwise use the configured percentage. */
+  readonly alignEmergencyToNative?: boolean
   /**
    * Named bundle for the three nudge thresholds — how eagerly the model is
    * asked to compress, in one word. One of 'preserve' | 'relaxed' | 'balanced'
@@ -783,6 +785,7 @@ export class AcpCompactionEngine extends CompactionEngine {
       get nudgeMinContextLimitPct() { return engine.readSettingsSource().nudgeMinContextLimitPct },
       get nudgeMaxContextLimitPct() { return engine.readSettingsSource().nudgeMaxContextLimitPct },
       get nudgeEmergencyThresholdPct() { return engine.readSettingsSource().nudgeEmergencyThresholdPct },
+      alignEmergencyToNative: this.config.alignEmergencyToNative,
       coreOverrides: this.config.coreOverrides,
       // Display-only: which named preset produced the thresholds above (if any),
       // so /acp-prune status can name it. The resolved pct values above are what the
