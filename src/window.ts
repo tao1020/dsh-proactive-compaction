@@ -26,6 +26,10 @@ export interface AcpWindow {
   readonly limit: number
   /** Where the limit came from. */
   readonly source: 'explicit' | 'auto' | 'projection' | 'default'
+  /** Manual input ceiling before the live model budget narrowed it. */
+  readonly configuredLimit?: number
+  /** Per-agent native line; never cache this with route-level metadata. */
+  readonly nativeThreshold?: number
   /**
    * Route the window was resolved for. 'auto' reports the probed route;
    * 'projection' returns also set it, from the session's LIVE route (its last
@@ -44,18 +48,9 @@ export interface AcpWindow {
    * silently fell back to 128K and produced false emergency nudges).
    */
   readonly probeFailed?: boolean
-  /**
-   * The model's TOTAL context window in tokens, before the output reservation
-   * was subtracted. Set only when `outputReserved` is set:
-   * `limit = rawLimit - outputReserved`.
-   */
+  /** Original model window, before the output reservation or manual ceiling. */
   readonly rawLimit?: number
-  /**
-   * The adapter's per-request output cap (`defaultMaxTokens`) in tokens,
-   * subtracted from `rawLimit` to yield `limit` — the output reservation the
-   * provider guarantees at the end of the window on every request. Set only
-   * when the host discloses it and it is smaller than the raw window.
-   */
+  /** Valid adapter output cap, subtracted only from the original window. */
   readonly outputReserved?: number
 }
 
@@ -96,13 +91,28 @@ interface ProjectionProbe {
  * yields the previous model's window (a 1M-window session read as ~96K →
  * false EMERGENCY nudges at 300%+ usage). The projection is refreshed by the
  * host on every request, so it follows the real model without any config.
- * Returns null when the host exposes no projection or disclosed no window.
+ * Fall back to the last recorded request when there is no projection.
  */
 export function projectedContextWindow(agent: Agent): number | null {
-  const projections = agent.ctx?.get?.('sessionProjections') as ProjectionProbe | undefined
-  const window = projections?.snapshot?.(agent.session)?.values?.contextPressure?.contextWindow
-  if (typeof window === 'number' && Number.isInteger(window) && window > 0) return window
-  return null
+  try {
+    const projections = agent.ctx?.get?.('sessionProjections') as ProjectionProbe | undefined
+    const window = projections?.snapshot?.(agent.session)?.values?.contextPressure?.contextWindow
+    if (typeof window === 'number' && Number.isInteger(window) && window > 0) return window
+  } catch {
+    // A projection may be unavailable while a session is opening.
+  }
+  return recordedContextWindow(agent)
+}
+
+/** Reading an existing header does not probe a model or require a projection. */
+export function recordedContextWindow(agent: Agent): number | null {
+  try {
+    const route = agent.session.requestContext() as { contextWindow?: number } | undefined
+    const size = route?.contextWindow
+    return typeof size === 'number' && Number.isSafeInteger(size) && size > 0 ? size : null
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -179,9 +189,9 @@ export async function probeModelWindow(
   provider: string,
   model: string,
 ): Promise<ModelWindowProbe> {
-  const llm = agent.ctx?.get?.('llm') as LlmProbe | undefined
-  if (llm?.resolveModelInfo === undefined) return { contextWindow: null, outputReservation: null }
   try {
+    const llm = agent.ctx?.get?.('llm') as LlmProbe | undefined
+    if (llm?.resolveModelInfo === undefined) return { contextWindow: null, outputReservation: null }
     const info = await llm.resolveModelInfo(provider, model)
     const window = info?.context?.contextWindow
     const cap = info?.defaultMaxTokens

@@ -1,4 +1,8 @@
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
+import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
+import { buildSessionTimeline } from '../src/dashboard.ts'
+import { acpCommand } from '../src/commands.ts'
+import { AMBIENT_FRAME_PREFIX, overflowMarkerSummary, withSummaryFramePrefix } from '../src/messages.ts'
 import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -99,6 +103,7 @@ async function agentWithPressure(
   host: ToolHarness,
   session: Session,
   projectedTokens: number,
+  llm?: object,
 ): Promise<TestAgent> {
   const projections = {
     snapshot: () => ({ values: { contextPressure: { projectedTokens } } }),
@@ -113,7 +118,7 @@ async function agentWithPressure(
     get(target, property, receiver) {
       if (property === 'get') {
         return (name: string) =>
-          name === 'sessionProjections' ? projections : (target as unknown as { get: (n: string) => unknown }).get(name)
+          name === 'sessionProjections' ? projections : name === 'llm' && llm ? llm : (target as unknown as { get: (n: string) => unknown }).get(name)
       }
       return Reflect.get(target, property, receiver)
     },
@@ -152,10 +157,10 @@ interface StepDecision {
 }
 
 /** Run one pre-step through the real bus; producer returns a benign enter. */
-async function preStep(root: Context, agent: Agent): Promise<StepDecision> {
+async function preStep(root: Context, agent: Agent, modelSelection?: { provider: string; model: string }): Promise<StepDecision> {
   return await root.waterfall(
     'agent/pre-step' as never,
-    { agent } as never,
+    { agent, modelSelection } as never,
     async () => ({ kind: 'enter', messages: [] }) as never,
   ) as StepDecision
 }
@@ -188,6 +193,193 @@ function emitSummary(root: Context, session: Session): void {
 function startTurn(session: Session, turn: number): void {
   appendTurn(session, turn)
 }
+
+// Keep the input and replacement in the dashboard's host-token units.
+function batchSession(id: string, savings: number[]) {
+  const session = Session.create(id)
+  appendTurn(session, 1)
+  const summary = 'Completed inspection. The verified results are recorded in the test report.'
+  const overhead = withSummaryFramePrefix(summary).length
+  const ranges = savings.map((net, i) => {
+    appendAssistant(session, 'x'.repeat(4 * net + overhead), 1, i + 1)
+    const seq = session.surface.nodes.at(-1)!
+    return { startSeq: seq, endSeq: seq, summary }
+  })
+  for (let i = 0; i < 5; i++) appendAssistant(session, 'recent'.repeat(900), 1, 20 + i)
+  return { session, ranges }
+}
+
+async function batchHarness(t: TestContext, id: string, savings: number[], pressure = 150_000) {
+  const host = await mountTools()
+  const { fiber, engine } = await mountEngine(host.root, { forceCompress: 'tools-only', modelContextLimit: 256_000,
+    nudgeEmergencyThresholdPct: 0.9, nudgeMaxContextLimitPct: 0.75 })
+  const { session, ranges } = batchSession(id, savings)
+  const scoped = await agentWithPressure(host, session, pressure)
+  t.after(async () => { await scoped.dispose(); await fiber.dispose(); await host.dispose() })
+  let step = 30
+  const request = () => appendAssistant(session, `request ${++step}`, 1, step)
+  async function call(name: 'compress' | 'acp_status', args: Record<string, unknown>, agent = scoped.agent) {
+    const tool = host.tools.getAll().find(tool => tool.name === name) as ToolDefinition
+    const exec = { agent, name, callId: `${name}-${step}`, signal: new AbortController().signal } as unknown as ToolRunContext
+    return (await tool.execute(args, exec) as { text: string }).text
+  }
+  function compress(content: typeof ranges, agent = scoped.agent) {
+    request()
+    return call('compress', { content }, agent)
+  }
+  const status = () => call('acp_status', {})
+  return { agent: scoped.agent, host, engine, session, ranges, compress, request, status, pre: () => preStep(host.root, scoped.agent) }
+}
+
+test('first pre-step of a model switch uses the selected route in both directions', async t => {
+  const host = await mountTools()
+  const { fiber } = await mountEngine(host.root, { autoModelContextLimit: true, modelContextLimit: 1_000_000 })
+  t.after(async () => { await fiber.dispose(); await host.dispose() })
+  const windows = { small: 258_400, large: 1_000_000 }
+  for (const model of ['small', 'large'] as const) {
+    const old = model === 'small' ? 'large' : 'small'
+    const { session } = batchSession(`switch-${model}`, [6841])
+    session.append('request/context', { provider: 'p', model: old, contextWindow: windows[old] })
+    const probed: string[] = []
+    const scoped = await agentWithPressure(host, session, 209_834, {
+      resolveModelInfo: async (provider: string, selected: keyof typeof windows) => {
+        probed.push(`${provider}/${selected}`)
+        return { context: { contextWindow: windows[selected] } }
+      },
+    })
+    try {
+      const decision = await preStep(host.root, scoped.agent, { provider: 'p', model })
+      assert.deepEqual(probed, [`p/${model}`])
+      assert.equal(JSON.stringify(decision.messages).includes('CRITICAL CONTEXT PRESSURE'), model === 'small')
+    } finally { await scoped.dispose() }
+  }
+})
+
+test('model batches: emergency before the native fallback applies to both the reminder and compress', async t => {
+  const { pre, session, ranges, compress } = await batchHarness(t, 'batch-native-pressure', [6841], 209_834)
+  session.append('request/context', { provider: 'p', model: 'new', contextWindow: 258_400 })
+  assert.match(JSON.stringify((await pre()).messages), /CRITICAL CONTEXT PRESSURE/)
+  assert.match(await compress([ranges[0]!]), /Compressed 1 block/)
+})
+
+test('model batches: a low-yield offer does not arm force, but emergency can still nudge', async t => {
+  const { host, pre, session } = await batchHarness(t, 'batch-small-offer', [6841], 200_000)
+  assert.equal((await pre()).messages.length, 0)
+  assert.deepEqual(forceInstructions(await pre()), [])
+  const emergency = await agentWithPressure(host, session, 230_400)
+  try {
+    assert.match(JSON.stringify((await preStep(host.root, emergency.agent)).messages), /CRITICAL CONTEXT PRESSURE/)
+  } finally { await emergency.dispose() }
+})
+
+test('model batches: suppress reminders through the fifth request and keep sessions independent', async t => {
+  const { host, ranges, compress, request, pre } = await batchHarness(t, 'batch-remind', [31839, 45000], 200_000)
+  assert.match(await compress([ranges[0]!]), /Compressed 1 block/)
+  const other = await agentWithPressure(host, batchSession('batch-sibling', [45000]).session, 200_000)
+  try {
+    assert.match(JSON.stringify((await preStep(host.root, other.agent)).messages), /COMPRESSION REQUIRED/)
+  } finally { await other.dispose() }
+  for (let i = 0; i < 5; i++) {
+    assert.equal((await pre()).messages.length, 0, `no nudge before request ${i + 1}`)
+    request()
+  }
+  assert.match(JSON.stringify((await pre()).messages), /COMPRESSION REQUIRED/)
+})
+
+test('model batches: 6,841 + 5,237 pass together, not separately; deferral writes nothing', async t => {
+  const { session, ranges, engine, compress } = await batchHarness(t, 'batch-combine', [6841, 5237])
+  const [first, second] = ranges
+  assert.match(await compress([first!, first!]), /deferred.*6841.*10000/i)
+  assert.match(await compress([second!]), /deferred.*5237.*10000/i)
+  assert.equal(session.snapshotEvents().filter(e => e.type === 'compaction/summary').length, 0)
+  assert.equal(engine.env.store.stateFor(session).blocks.length, 0)
+  assert.equal(engine.env.compressCallIdsToHide?.size, 0)
+  assert.match(await compress(ranges), /Compressed 2 block/)
+  const timeline = buildSessionTimeline(session.snapshotEvents())
+  assert.deepEqual(timeline.history.map(row => row.savedTokens), [6841, 5237])
+})
+
+test('model batches: rejected and overlapping spans do not contribute to net savings', async t => {
+  const { session, ranges, compress } = await batchHarness(t, 'batch-skip', [6841, 5237])
+  const [first, second] = ranges
+  const rejected = { ...second!, summary: `${AMBIENT_FRAME_PREFIX} transient data` }
+  assert.match(await compress([first!, rejected]), /deferred.*6841/i)
+  const overlapping = { ...first!, endSeq: second!.endSeq }
+  assert.match(await compress([first!, overlapping]), /deferred.*6841/i)
+  assert.equal(session.snapshotEvents().some(e => e.type === 'compaction/summary'), false)
+  assert.match(await compress(ranges), /Compressed 2 block/)
+})
+
+test('model batches: manual compression and provider overflow recovery do not start cooldown', async t => {
+  const { agent, host, engine, session, ranges, status } = await batchHarness(t, 'batch-non-model', [3166, 6841])
+  const { startSeq, endSeq, summary } = ranges[0]!
+  const command = acpCommand(engine.env)
+  const manual = await command.handler({ agent, rawInput: `compress ${startSeq} ${endSeq} ${summary}` } as never)
+  assert.match(JSON.stringify(manual), /Compressed seqs/)
+  assert.doesNotMatch(await status(), /cooldown active/i)
+  const failure = { code: 'CONTEXT_WINDOW_EXCEEDED', message: 'input too long' }
+  const recovery = await host.root.waterfall('agent/request-finish', {
+    agent, turn: 1, step: 25, reason: { kind: 'error', failure }, signal: new AbortController().signal,
+  }, () => Promise.resolve(undefined))
+  assert.equal(recovery?.kind, 'retry')
+  assert.equal(buildSessionTimeline(session.snapshotEvents()).history.at(-1)?.source, 'acp-overflow')
+  assert.doesNotMatch(await status(), /cooldown active/i)
+})
+
+test('model batches: quoting the engine overflow marker cannot bypass cooldown', async t => {
+  const { session, ranges, compress } = await batchHarness(t, 'batch-marker', [31000, 45000])
+  const quoted = { ...ranges[0]!, topic: 'context-overflow recovery', summary: overflowMarkerSummary(1) }
+  assert.match(await compress([quoted]), /Compressed 1 block/)
+  assert.equal(buildSessionTimeline(session.snapshotEvents()).history[0]?.source, 'acp-tool')
+  assert.match(await compress([ranges[1]!]), /deferred.*cooldown/i)
+})
+
+test('model batches: five intervening requests, not status calls, turns or summary count', async t => {
+  const { session, ranges, compress, request, status } = await batchHarness(t, 'batch-cooldown', [31839, 3166, 10000])
+  assert.match(await compress([ranges[0]!]), /Compressed 1 block/)
+  request()
+  for (let i = 0; i < 6; i++) assert.match(await status(), /cooldown active/i)
+  appendTurn(session, 2)
+  assert.match(await compress([ranges[1]!]), /deferred.*cooldown/i)
+  request()
+  request()
+  assert.match(await compress([ranges[2]!]), /deferred.*cooldown/i)
+  assert.match(await compress([ranges[2]!]), /Compressed 1 block/)
+})
+
+test('model batches: 9,999 is below the floor, 10,000 passes; emergency bypasses both gates', async t => {
+  const { host, session, ranges, compress } = await batchHarness(t, 'batch-boundary', [9999, 10000], 230_399)
+  assert.match(await compress([ranges[0]!]), /deferred.*9999/i)
+  assert.match(await compress([ranges[1]!]), /Compressed 1 block/)
+  const emergency = await agentWithPressure(host, session, 230_400)
+  try {
+    assert.match(await compress([ranges[0]!], emergency.agent), /Compressed 1 block/)
+  } finally { await emergency.dispose() }
+})
+
+test('model batches: emergency cap also ends strong instructions for the turn', async t => {
+  const { pre } = await batchHarness(t, 'batch-emergency-cap', [31_000], 230_400)
+  for (let i = 0; i < 3; i++) assert.match(JSON.stringify((await pre()).messages), /CRITICAL CONTEXT PRESSURE/)
+  for (let i = 0; i < 3; i++) assert.deepEqual((await pre()).messages, [])
+})
+
+test('model batches: an already folded span releases force without rearming a normal reminder', async t => {
+  const { pre, compress, request, ranges } = await batchHarness(t, 'batch-stale', [31_000, 45_000], 200_000)
+  assert.match(await compress([ranges[0]!]), /Compressed 1 block/)
+  for (let i = 0; i < 5; i++) request()
+  assert.ok((await pre()).messages.length > 0)
+  assert.equal(forceInstructions(await pre()).length, 1)
+  assert.match(await compress([ranges[0]!]), /already compressed/)
+  assert.deepEqual((await pre()).messages, [])
+})
+
+test('model batches: a policy deferral releases force without pretending compression succeeded', async t => {
+  const { pre, ranges, compress } = await batchHarness(t, 'batch-force', [3166, 45000], 200_000)
+  await pre()
+  assert.equal(forceInstructions(await pre()).length, 1)
+  assert.match(await compress([ranges[0]!]), /deferred.*3166/i)
+  assert.deepEqual(forceInstructions(await pre()), [])
+})
 
 // ── Config surface ─────────────────────────────────────────────────────────
 

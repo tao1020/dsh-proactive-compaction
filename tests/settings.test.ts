@@ -371,8 +371,8 @@ test('M6: both schemas describe the manual modelContextLimit contract', () => {
     const description = field.meta.description ?? ''
     assert.match(description, /positive integer/i)
     assert.match(description, /256000/)
-    assert.match(description, /overrides automatic detection/i)
-    assert.match(description, /Output tokens are not reserved automatically/i)
+    assert.match(description, /smaller of/i)
+    assert.match(description, /output reservation/i)
   }
 })
 
@@ -962,4 +962,3 @@ test('M6: /acp-prune config attributes a preset-filled key to `base`, reset retu
     await fiber.dispose()
   }
 })
-

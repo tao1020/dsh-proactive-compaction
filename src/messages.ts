@@ -14,7 +14,7 @@
 import type { CoreMessage, MessageProvenance } from 'acp-kernel'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import { eventAtOf, sessionEventsOf } from './session-events.ts'
-import { decodeAcpBlockLedger } from './block-ledger.ts'
+import { decodeAcpBlockLedger, isPluginWrittenCompaction } from './block-ledger.ts'
 import { claimSplicedEvent, eventAlreadyTraced, messageAlreadyTraced, traceEnabled, traceInjectedMessage, traceSurfaceEvent } from './inject-trace.ts'
 
 // DSH ≥0.1.7's V4 session format admits producer-owned source kinds
@@ -273,15 +273,11 @@ export function isAmbientRow(event: SessionEvent): boolean {
   return extractEventText(event).startsWith(AMBIENT_FRAME_PREFIX)
 }
 
-export function withSummaryFramePrefix(text: string): string {
+export function withSummaryFramePrefix(text: string, source: 'auto' | 'model' = 'auto'): string {
   if (text.startsWith(SUMMARY_FRAME_PREFIX)) return text
-  // Engine-written summaries are exempt: the frame claims a provenance they do
-  // not have ("Model-written …"). Deciding that HERE — in the one function the
-  // creation write (region.ts `prefixSummaryBlocks`) and the projection net
-  // (`projectEvent`) both go through — keeps the durable text and the
-  // model-visible text identical by construction, instead of by two call-site
-  // conditions that drift apart.
-  if (isEngineWrittenSummary(text)) return text
+  // Legacy checkpoints and engine recovery share a content-based projection.
+  // An explicit model write is never recovery, even if it quotes that marker.
+  if (source === 'auto' && isEngineWrittenSummary(text)) return text
   return `${SUMMARY_FRAME_PREFIX}\n${text}`
 }
 
@@ -577,7 +573,7 @@ function extendProjection(events: readonly SessionEvent[], prev?: LogProjection)
  * to anchor a block boundary that cannot find its messages, so T2/T3
  * distillation requires the full log, not just the visible surface.
  */
-export function allLogMessages(session: Session): CoreMessage[] {
+export function fullLogMessages(session: Session): CoreMessage[] {
   const events = sessionEventsOf(session)
   if (events.length < 256 || !Object.isFrozen(events)) return eventsToCoreMessages(events)
   const prev = projected.get(session)
@@ -590,6 +586,60 @@ export function allLogMessages(session: Session): CoreMessage[] {
   projected.set(session, next)
   // projectEvent produces flat rows. Callers may mutate their private copies.
   return next.rows.map(row => ({ ...row }))
+}
+
+// The log is append-only. Check only new replacements, not the entire history
+// on each state lookup. A summary alone can be left by a failed transaction.
+const nativeCoverage = new WeakMap<Session, { generation: number; offset: number; hidden: Set<number> }>()
+export function nativeHiddenSeqs(session: Session): ReadonlySet<number> {
+  const generation = session.surface?.replaceGeneration
+  const prev = nativeCoverage.get(session)
+  if (generation !== undefined && prev?.generation === generation) return prev.hidden
+  const events = sessionEventsOf(session)
+  const hidden = prev?.hidden ?? new Set<number>()
+  let visible: Set<number> | undefined
+  for (let i = prev?.offset ?? 1; i < events.length; i++) {
+    const checkpoint = events[i]!
+    const op = checkpoint.surfaceOp
+    if (!op || op === 'append' || op.op !== 'replace') continue
+    const summary = events[i - 1]
+    if (summary?.type !== 'compaction/summary' || isPluginWrittenCompaction(summary.data)) continue
+    const { compactionId, shadowedRange, shadowedSeqs } = summary.data
+    const sources = checkpoint.sourceEventSeqs
+    if (!sources || !shadowedRange || !shadowedSeqs?.length || checkpointCompactionIdOf(checkpoint) !== compactionId
+      || op.startSeq !== shadowedRange.start || op.endSeq !== shadowedRange.end) continue
+    // DSH also writes [compaction/start, compaction/summary, ...replaced nodes].
+    // Those two audit events are not messages or part of the replaced span.
+    const offset = sources.length - shadowedSeqs.length
+    if (offset === 2) {
+      const open = events[sources[0]!]
+      if (open?.type !== 'compaction/start' || open.data.compactionId !== compactionId || sources[1] !== summary.seq) continue
+    } else if (offset !== 0) continue
+    if (shadowedSeqs[0] !== op.startSeq || shadowedSeqs.at(-1) !== op.endSeq) continue
+    visible ??= new Set(session.surface?.nodes)
+    if (shadowedSeqs.some((seq, j) => sources[j + offset] !== seq || !events[seq] || seq >= summary.seq || visible!.has(seq))) continue
+    // A native fold can swallow a T2/T3 checkpoint and all its ancestors.
+    // Follow exact replacement edges, never numeric intervals on a spliced surface.
+    const pending = [...shadowedSeqs]
+    while (pending.length) {
+      const seq = pending.pop()!
+      if (hidden.has(seq)) continue
+      hidden.add(seq)
+      const source = events[seq]
+      if (source && isCheckpointNode(source)) {
+        for (const child of source.sourceEventSeqs ?? []) pending.push(child)
+      }
+    }
+  }
+  nativeCoverage.set(session, { generation, offset: Math.max(1, events.length), hidden })
+  return hidden
+}
+
+/** The kernel needs ACP originals for distillation, but native history is no longer foldable. */
+export function allLogMessages(session: Session): CoreMessage[] {
+  const rows = fullLogMessages(session)
+  const hidden = nativeHiddenSeqs(session)
+  return hidden.size ? rows.filter(row => !hidden.has(Number.parseInt(row.id, 10))) : rows
 }
 
 /** Extract the model-facing text of any surface message event. */

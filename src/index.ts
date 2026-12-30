@@ -48,7 +48,8 @@ import { acpCommand } from './commands.ts'
 import { buildNudge, EMERGENCY_NUDGE_MAX_PER_TURN, meterMediaPriceResolver, resolveTokenCount } from './nudge.ts'
 import { ACP_SYSTEM_PROMPT_ORDER } from './system-prompt.ts'
 import { renderSystemPrompt, resolvePrompts, type AcpPrompts, type ResolvedPrompts } from './prompts.ts'
-import { DEFAULT_CONTEXT_WINDOW, probeModelWindow, projectedContextWindow, routeFor, type AcpWindow } from './window.ts'
+import { limitsFor, nativeConfigFor } from './native-policy.ts'
+import { DEFAULT_CONTEXT_WINDOW, probeModelWindow, projectedContextWindow, recordedContextWindow, routeFor, type AcpWindow } from './window.ts'
 import {
   buildCompressibleSeqRanges,
   deferCompressPairHide,
@@ -199,12 +200,8 @@ export type ForceCompressMode = 'off' | 'tools-only'
 
 export interface AcpConfig {
   /**
-   * The context window used for pressure decisions, in tokens. When omitted,
-   * `autoModelContextLimit` (default true) resolves it automatically: the live
-   * host session projection (`contextPressure.contextWindow`) is preferred,
-   * then the model's real window is probed via
-   * `agent.ctx.llm.resolveModelInfo(provider, model)`; an explicit value
-   * always wins and disables both.
+   * Optional input ceiling. With auto detection on, use the smaller of this
+   * ceiling and the current model window minus the output reservation.
    */
   readonly modelContextLimit?: number
   /** Auto-resolve the real context window: host session projection first, then the LLM runtime probe. Default true. */
@@ -212,20 +209,14 @@ export interface AcpConfig {
   /** Nudge window lower bound (usage fraction; validation only — the growth-driven trigger has no percentage floor). Kernel default 0.45 — same as billion-context-pi. */
   readonly nudgeMinContextLimitPct?: number
   /**
-   * Nudge window upper bound — over-limit guarantee line: above this the
-   * kernel injects a nudge regardless of growth or cadence. Engine default
-   * 0.70 (deliberately BELOW the kernel/billion-context-pi default 0.75 and
-   * the host compaction-basic auto-compaction line 0.80, so the forced nudge
-   * always fires first); an explicit value wins over this default — a
-   * same-name key in `coreOverrides.nudge` wins over both (it merges last).
+   * Strong reminder threshold (default 0.70). A preset or explicit override
+   * can change it; native coordination only moves thresholds earlier.
    */
   readonly nudgeMaxContextLimitPct?: number
   /**
    * Emergency nudge threshold (bypasses the per-turn dedup, but is capped at
    * EMERGENCY_NUDGE_MAX_PER_TURN = 3 injections per user turn — issue #108).
-   * Engine default 0.85 (down from the kernel/billion-context-pi default 0.95:
-   * 95% leaves the model no room to act before the API rejects, and the host's
-   * 80% compaction-basic line shadows it in standard/code/cordis modes).
+   * The engine default is 0.85, capped at 90% of a known native line.
    */
   readonly nudgeEmergencyThresholdPct?: number
   /**
@@ -272,9 +263,8 @@ export interface AcpConfig {
    * the first in a turn — escalating pressure without ever hiding a tool. No
    * tool list change ⇒ no prompt-prefix cache invalidation, no "unknown tool"
    * deadlock when a compress fails, and no conflict with other plugins that
-   * also strengthen their own prompts. A successful compress (landed
-   * `compaction/summary`) or a new turn clears the escalation state. Default
-   * `'off'` (nudge-only) preserves model agency.
+   * also strengthen their own prompts. Success, batch deferral, disabling
+   * autoNudge or a new turn clears escalation. Default 'off' (nudge-only).
    *
    * Composition-layer only (not a hot-editable settings key), like `prompts` /
    * `autoTools`, so the escalation copy is settled before the first request.
@@ -535,9 +525,9 @@ export class AcpCompactionEngine extends CompactionEngine {
    * Sessions currently under prompt-level compression escalation (0.7.0,
    * `forceCompress: 'tools-only'`). Value = the turn in which the first nudge
    * of this escalation was set. The state is scoped to ONE turn: the first
-   * nudge sets it; each FURTHER nudge in the SAME turn appends one STABLE strong
-   * instruction; a successful compress (landed compaction/summary) or a NEW
-   * turn clears it — a user stop / hard kill does NOT emit `agent/status:'idle'`,
+   * nudge sets it; subsequent steps append a STABLE instruction until a batch
+   * succeeds or is deferred, autoNudge is disabled, or a new turn starts.
+   * A user stop / hard kill does NOT emit `agent/status:'idle'`,
    * so turn identity (not idle) is the reliable boundary. Keyed by session id.
    * No tool is ever hidden: the value is only an escalation counter / turn tag.
    */
@@ -607,7 +597,7 @@ export class AcpCompactionEngine extends CompactionEngine {
     // — accepted, since the host already holds a log of that scale; the
     // arithmetic and the upstream root cause are in AGENTS.md rule 14.
     setDocCacheCap(128 * 1024 * 1024)
-    this.store = new AcpStateStore()
+    this.store = new AcpStateStore(undefined, this.config.coreOverrides)
     // Host-state frame wiring. The provider is resolved HERE, once: reading
     // `ctx.jobs` lazily per turn would re-resolve a service that can be absent
     // at construction but present later (cold-start races, see the tools block
@@ -778,12 +768,18 @@ export class AcpCompactionEngine extends CompactionEngine {
     const env: ToolEnvironment = {
       kernel: this.kernel,
       store: this.store,
+      modelBatch: {
+        minNetTokens: 10_000,
+        cooldownRequests: 5,
+        onDeferred: sessionId => this.releaseForceCompress(sessionId),
+      },
       // The settings-exposed knobs read LIVE from the settings source, so a
       // settings.yaml edit (or /acp-prune config set) hot-applies to every
       // subsequent call — consumers never see stale numbers. (ToolEnvironment
       // fields are readonly properties; getters satisfy them.)
       get modelContextLimit() { return engine.readSettingsSource().modelContextLimit ?? DEFAULT_CONTEXT_WINDOW },
       get explicitModelContextLimit() { return engine.readSettingsSource().modelContextLimit },
+      get autoModelContextLimit() { return engine.readSettingsSource().autoModelContextLimit },
       get nudgeMinContextLimitPct() { return engine.readSettingsSource().nudgeMinContextLimitPct },
       get nudgeMaxContextLimitPct() { return engine.readSettingsSource().nudgeMaxContextLimitPct },
       get nudgeEmergencyThresholdPct() { return engine.readSettingsSource().nudgeEmergencyThresholdPct },
@@ -861,13 +857,13 @@ export class AcpCompactionEngine extends CompactionEngine {
     // No tool is ever hidden, so none of the three bugs can occur.
     const FORCE_COMPRESS_INSTRUCTION =
       'COMPRESSION STILL REQUIRED — the previous nudge was not acted on. ' +
-      'Call the compress tool NOW in this step and consume the ranges from the range table. ' +
-      'Do not answer in prose and do not call any other tool until compress has succeeded.'
+      'Call the compress tool NOW in this step with all consumed ranges in ONE batch. ' +
+      'Do not call another tool until compression succeeds or the batch policy defers it.'
     this.releaseForceCompress = (sessionId: string): void => {
       this.forceCompressSessions.delete(sessionId)
     }
     ctx.on('session/event', (session, event) => {
-      // Clear prompt escalation ONLY on a successful compress. The
+      // Clear prompt escalation on a successful compress. The
       // compaction/summary event is the durable, authoritative "a block landed"
       // signal — a compress that returned `compress failed: …` never emits one,
       // so a failed/invalid compress keeps the escalation active (the next nudge
@@ -988,7 +984,10 @@ export class AcpCompactionEngine extends CompactionEngine {
       // the forms line, writes committed between steps land in our volatile
       // refs with no event we receive — this re-read is what applies them.
       engine.resyncSettings()
-      if (!engine.readSettingsSource().autoNudge) return next()
+      if (!engine.readSettingsSource().autoNudge) {
+        this.releaseForceCompress(payload.agent.session.id)
+        return next()
+      }
       const decision = await next()
       if (decision.kind === 'reject') return decision
       trimLatestLog(payload.agent.session, () => {
@@ -999,10 +998,10 @@ export class AcpCompactionEngine extends CompactionEngine {
           return false
         }
       })
-      const window = await this.windowFor(payload.agent)
+      const window = await this.windowFor(payload.agent, payload.modelSelection)
       const outcome = buildNudge(
         payload.agent,
-        { ...env, modelContextLimit: window.limit },
+        { ...env, modelContextLimit: window.limit, nativeThreshold: window.nativeThreshold },
         this.lastNudgeTurn,
         this.emergencyNudges,
         () => {
@@ -1015,21 +1014,18 @@ export class AcpCompactionEngine extends CompactionEngine {
         },
       )
       if (outcome === null) return decision
-      // forceCompress: a kernel nudge fired → escalate prompt pressure for THIS
-      // turn, until a compress succeeds or the turn ends.
-      //
-      // Prompt-level escalation (0.7.0): a kernel nudge sets the pin for this
-      // turn. The pin does NOT hide tools; it only arms a separate pre-step
-      // listener (registered below) that appends a STABLE strong instruction on
-      // EVERY subsequent step until a compress succeeds or the turn ends. This
-      // mirrors the old tools.restrict timing exactly — nudge first, enforce
-      // from the next step — without any of its three cache/tool-deadlock bugs.
+      // Pin this turn only after emitting a nudge. The separate listener sees
+      // it from the next step without ever changing the tool list.
       if (this.config.forceCompress === 'tools-only') {
         const session = payload.agent.session
-        this.forceCompressSessions.set(
-          session.id,
-          findOpenTurn(sessionEventsOf(session)) ?? 0,
-        )
+        const turn = findOpenTurn(sessionEventsOf(session)) ?? 0
+        const record = this.emergencyNudges.get(session.id)
+        // The last emergency prompt must not turn into unlimited force messages.
+        if (record?.turn === turn && record.count >= EMERGENCY_NUDGE_MAX_PER_TURN) {
+          this.releaseForceCompress(session.id)
+        } else {
+          this.forceCompressSessions.set(session.id, turn)
+        }
       }
       return { kind: 'enter', messages: [...decision.messages, outcome.message] }
     })
@@ -1245,25 +1241,6 @@ export class AcpCompactionEngine extends CompactionEngine {
   }
 
   /**
-   * Resolve the effective context window for an agent. An explicitly
-   * configured `modelContextLimit` always wins (no probe). Otherwise the live
-   * session projection (`contextPressure.contextWindow`) is preferred when it
-   * discloses one — it tracks the session's CURRENT route, so a mid-session
-   * model switch repairs itself without a restart or config (see
-   * projectedContextWindow). Falls back to probing the model's real window
-   * via `agent.ctx.llm.resolveModelInfo` (cached per provider/model route,
-   * probe failures cached too) and finally to DEFAULT_CONTEXT_WINDOW when
-   * auto-detection is disabled or unavailable. On the auto-detected paths the
-   * adapter's per-request output cap is then SUBTRACTED from the window
-   * (applyReservation): every downstream usage computation must run against
-   * the SUSTAINABLE input budget (window minus output reservation), not the
-   * raw window — a 96K window with a 16K cap carries at most 80K of input,
-   * so the raw denominator understates usage by cap/window (≈17% there, and
-   * far worse on short-window models). An explicit limit keeps the operator's
-   * exact value (they own the denominator); a failed probe keeps the raw
-   * fallback.
-   */
-  /**
    * The default host-state provider: adapt the host's job ledger into a frame.
    *
    * `ctx.jobs` is an OPTIONAL service — a composition that never mounts a job
@@ -1294,58 +1271,51 @@ export class AcpCompactionEngine extends CompactionEngine {
     return await collectDashboardSnapshot(this.ctx, this.env, sessionId)
   }
 
-  async windowFor(agent: Agent): Promise<AcpWindow> {
-    const live = this.readSettingsSource()
-    if (live.modelContextLimit !== undefined) {
-      return { limit: live.modelContextLimit, source: 'explicit' }
+  /** Route metadata is shared. Budget and native policy belong to this agent only. */
+  async windowFor(agent: Agent, selected?: { provider: string; model: string }): Promise<AcpWindow> {
+    const { modelContextLimit: manual, autoModelContextLimit: auto } = this.readSettingsSource()
+    const explicit = manual === undefined ? undefined : { limit: manual, source: 'explicit' as const }
+    const recorded = routeFor(agent)
+    // A switch is announced before the next request/context is appended. The
+    // previous projection and its native policy describe the wrong model.
+    const switched = selected && (selected.provider !== recorded.provider || selected.model !== recorded.model)
+    const { provider, model } = switched ? selected : recorded
+    let budget: AcpWindow
+    let contextWindow: number | undefined
+    if (!auto) {
+      budget = explicit ?? { limit: DEFAULT_CONTEXT_WINDOW, source: 'default', provider, model }
+      contextWindow = switched ? undefined : recordedContextWindow(agent) ?? undefined
+    } else {
+      const projected = switched ? null : projectedContextWindow(agent)
+      const detected = projected !== null
+        ? this.applyReservation({ limit: projected, source: 'projection', provider, model }, await this.outputCapFor(agent, provider, model))
+        : await this.probedWindow(agent, provider, model, manual === undefined)
+      if (detected.probeFailed) return explicit ?? detected
+      contextWindow = detected.rawLimit ?? detected.limit
+      // A lower manual cap is already an input budget. Never subtract output twice.
+      budget = manual === undefined ? detected : { ...detected, limit: Math.min(manual, detected.limit),
+        rawLimit: contextWindow, configuredLimit: manual }
     }
-    // The per-route output cap must be looked up against the session's LIVE
-    // route or it lags one switch behind (a stale agent.options snapshot names
-    // the PREVIOUS route) — routeFor owns that fallback chain for every caller.
-    const { provider, model } = routeFor(agent)
+    const { nativeThreshold } = limitsFor({ provider, model, contextWindow }, nativeConfigFor(agent))
+    return nativeThreshold ? { ...budget, nativeThreshold } : budget
+  }
+
+  private async probedWindow(agent: Agent, provider: string, model: string, warn: boolean): Promise<AcpWindow> {
     const key = `${provider}\0${model}`
-    // Projection source first: it reflects the live route (agent.options is a
-    // stale snapshot after a model switch), and it is not cached here because
-    // the projection itself refreshes on every request — caching would freeze
-    // the old model's window for the whole process (the false-EMERGENCY trap).
-    // Only consulted when auto detection is enabled (same gate as the probe).
-    if (live.autoModelContextLimit) {
-      const projected = projectedContextWindow(agent)
-      if (projected !== null) {
-        // The window comes from the live projection; the output cap comes from
-        // the (cached) model probe for the LIVE route — the projection schema
-        // carries no cap, so the cap follows the live provider/model resolved
-        // above (agent.options only as the pre-first-request fallback).
-        const cap = await this.outputCapFor(agent, provider, model)
-        return this.applyReservation({ limit: projected, source: 'projection', provider, model }, cap)
-      }
-    }
     const cached = this.windowCache.get(key)
     if (cached !== undefined) return cached
+    const probe = await probeModelWindow(agent, provider, model)
     let window: AcpWindow
-    let cap: number | null = null
-    if (!live.autoModelContextLimit) {      window = { limit: DEFAULT_CONTEXT_WINDOW, source: 'default', provider, model }
-    } else {
-      const probe = await probeModelWindow(agent, provider, model)
-      cap = probe.outputReservation
-      if (probe.contextWindow === null) {
-        // Probe failures are cached below too, so the 128K fallback sticks for
-        // the whole process lifetime — a gateway operator who fixes the model
-        // API must restart (or set modelContextLimit) before the probe retries.
-        // Warn loudly instead of failing silently: pressure numbers computed
-        // against the fallback are what issue #63's false emergency nudges
-        // came from (a gateway that disclosed no window read as ~55% of 128K
-        // when the real window was 1M).
+    if (probe.contextWindow === null) {
+      if (warn) {
         this.ctx.logger.warn(
           `dsh-proactive-compaction: context-window auto-detection failed for ${provider}/${model} — using the ${DEFAULT_CONTEXT_WINDOW} fallback (change modelContextLimit or autoModelContextLimit via /acp-prune config — or restart — to re-probe)`,
         )
-        window = { limit: DEFAULT_CONTEXT_WINDOW, source: 'default', provider, model, probeFailed: true }
-        cap = null // the probe failed or disclosed nothing — no cap either
-      } else {
-        window = { limit: probe.contextWindow, source: 'auto', provider, model }
       }
+      window = { limit: DEFAULT_CONTEXT_WINDOW, source: 'default', provider, model, probeFailed: true }
+    } else {
+      window = this.applyReservation({ limit: probe.contextWindow, source: 'auto', provider, model }, probe.outputReservation)
     }
-    window = this.applyReservation(window, cap)
     this.windowCache.set(key, window)
     return window
   }
@@ -1364,7 +1334,10 @@ export class AcpCompactionEngine extends CompactionEngine {
     for (const warning of effect.warnings) {
       this.ctx.logger.warn(`dsh-proactive-compaction: ${warning}`)
     }
-    if (effect.clearWindowCache) this.windowCache.clear()
+    if (effect.clearWindowCache) {
+      this.windowCache.clear()
+      this.outputReservationCache.clear()
+    }
     if (effect.clearNudgeDedup) this.lastNudgeTurn.clear()
     // The whitelist is read by the classifier on every range/barrier decision,
     // so it must track the live settings value immediately — a checked plugin
@@ -1396,7 +1369,8 @@ export class AcpCompactionEngine extends CompactionEngine {
    */
   private applyReservation(window: AcpWindow, cap: number | null): AcpWindow {
     if (cap === null || cap >= window.limit) return window
-    return { ...window, rawLimit: window.limit, outputReserved: cap, limit: window.limit - cap }  }
+    return { ...window, rawLimit: window.limit, outputReserved: cap, limit: window.limit - cap }
+  }
 
   /**
    * Best-effort emergency compaction for one provider-confirmed context
@@ -1417,7 +1391,7 @@ export class AcpCompactionEngine extends CompactionEngine {
     const surfaceMessages = surfaceCoreMessages(surfaceEventsOf(session))
     const tokenCount = resolveTokenCount(agent, surfaceMessages)
     const window = await this.windowFor(agent)
-    const config = kernelConfigFor({ ...this.env, modelContextLimit: window.limit })
+    const config = kernelConfigFor({ ...this.env, modelContextLimit: window.limit, nativeThreshold: window.nativeThreshold })
     // processTurn assigns the mNNNNN ref map the kernel transaction needs
     // (the same contract handleCompress relies on); renderTags 'none' keeps
     // message text untouched — we read the ref map directly.

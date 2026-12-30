@@ -44,6 +44,8 @@ export const DEFAULT_AMBIENT_MAX_CHARS = 600
 /** The kernel-facing knobs shared by the nudge path and the compress tool. */
 export interface KernelConfigInput {
   readonly modelContextLimit: number
+  /** DSH automatic compaction line, in raw input tokens (not an ACP percentage). */
+  readonly nativeThreshold?: number
   /** Lower bound for first-sight and backlog bypasses, not ordinary growth. */
   readonly nudgeMinContextLimitPct?: number
   /** Nudge window upper bound — over-limit guarantee line. Kernel default: 0.75. */
@@ -65,7 +67,7 @@ export function kernelConfigFor(input: KernelConfigInput): Config {
   if (input.nudgeMaxContextLimitPct !== undefined) nudgePatch.maxContextLimitPct = input.nudgeMaxContextLimitPct
   if (input.nudgeEmergencyThresholdPct !== undefined) nudgePatch.emergencyThresholdPct = input.nudgeEmergencyThresholdPct
 
-  return defaultConfig(input.modelContextLimit, {
+  const config = defaultConfig(input.modelContextLimit, {
     ...input.coreOverrides,
     nudge: {
       ...defaultConfig(input.modelContextLimit).nudge,
@@ -80,4 +82,17 @@ export function kernelConfigFor(input: KernelConfigInput): Config {
       ...input.coreOverrides?.nudge,
     },
   })
+  // Keep the last reminder at least 10% ahead of the native fallback. Use
+  // the same denominator as the kernel, even with custom band overrides.
+  const base = config.bandBaseLimit ?? config.modelContextLimit
+  if (input.nativeThreshold && base > 0) {
+    const nudge = config.nudge
+    const ceiling = Math.floor(input.nativeThreshold * 0.9) / base
+    if (ceiling < nudge.emergencyThresholdPct) {
+      nudge.emergencyThresholdPct = ceiling
+      nudge.maxContextLimitPct = Math.min(nudge.maxContextLimitPct, ceiling * 0.9)
+      nudge.minContextLimitPct = Math.min(nudge.minContextLimitPct, nudge.maxContextLimitPct * 0.9)
+    }
+  }
+  return config
 }

@@ -74,15 +74,17 @@ test('window: detectContextWindow returns null without an llm service or resolve
   assert.equal(await detectContextWindow(noResolver, 'p', 'm'), null)
 })
 
-test('window: explicit modelContextLimit wins and never probes', async () => {
+test('window: a smaller manual input ceiling wins after resolving the live route', async () => {
   let calls = 0
   const engine = new AcpCompactionEngine(new Context(), { modelContextLimit: 50000 })
   const agent = fakeAgent(llmContext({
     resolveModelInfo: async () => { calls += 1; return { context: { contextWindow: 1000000 } } },
   }))
   const window = await engine.windowFor(agent)
-  assert.deepEqual(window, { limit: 50000, source: 'explicit' })
-  assert.equal(calls, 0, 'explicit config disables the probe')
+  assert.equal(window.limit, 50000)
+  assert.equal(window.configuredLimit, 50000)
+  assert.equal(window.rawLimit, 1000000)
+  assert.equal(calls, 1)
 })
 
 test('window: projectedContextWindow reads the live window from the session projection', async () => {
@@ -286,6 +288,7 @@ test('window: auto path subtracts the output cap from the probed window', async 
   const window = await engine.windowFor(agent)
   assert.deepEqual(window, {
     limit: 79616,
+    nativeThreshold: 63232,
     source: 'auto',
     provider: 'test-provider',
     model: 'test-model',
@@ -309,6 +312,7 @@ test('window: projection path subtracts the output cap and caches the cap lookup
   const second = await engine.windowFor(agent)
   assert.deepEqual(first, {
     limit: 79616,
+    nativeThreshold: 63232,
     source: 'projection',
     provider: 'test-provider',
     model: 'test-model',
@@ -325,7 +329,7 @@ test('window: no subtraction when the host discloses no cap', async () => {
     resolveModelInfo: async () => ({ context: { contextWindow: 96000 } }),
   }))
   const window = await engine.windowFor(agent)
-  assert.deepEqual(window, { limit: 96000, source: 'auto', provider: 'test-provider', model: 'test-model' })
+  assert.deepEqual(window, { limit: 96000, nativeThreshold: 63232, source: 'auto', provider: 'test-provider', model: 'test-model' })
 })
 
 test('window: a cap >= window is degenerate and subtracts nothing', async () => {
@@ -337,15 +341,31 @@ test('window: a cap >= window is degenerate and subtracts nothing', async () => 
   assert.deepEqual(window, { limit: 16000, source: 'auto', provider: 'test-provider', model: 'test-model' })
 })
 
-test('window: explicit modelContextLimit is never subtracted (the operator owns the denominator)', async () => {
+test('window: auto detection clamps an oversized manual budget after the output reservation', async () => {
   let calls = 0
   const engine = new AcpCompactionEngine(new Context(), { modelContextLimit: 80000 })
   const agent = fakeAgent(llmContext({
     resolveModelInfo: async () => { calls += 1; return { context: { contextWindow: 96000 }, defaultMaxTokens: 16384 } },
   }))
   const window = await engine.windowFor(agent)
-  assert.deepEqual(window, { limit: 80000, source: 'explicit' })
-  assert.equal(calls, 0, 'explicit config disables the probe and therefore the subtraction')
+  assert.equal(window.limit, 79616)
+  assert.equal(window.outputReserved, 16384)
+  assert.equal(window.configuredLimit, 80000)
+  assert.equal(calls, 1)
+})
+
+test('window: no double reservation, manual fallback and no probing when detection is off', async () => {
+  let calls = 0
+  const agent = fakeAgent(llmContext({
+    resolveModelInfo: async () => { calls++; return { context: { contextWindow: 96000 }, defaultMaxTokens: 16384 } },
+  }))
+  const engine = new AcpCompactionEngine(new Context(), { modelContextLimit: 70000 })
+  assert.equal((await engine.windowFor(agent)).limit, 70000)
+  const unavailable = fakeAgent(new Context(), 'unknown')
+  assert.deepEqual(await engine.windowFor(unavailable), { limit: 70000, source: 'explicit' })
+  const fixed = new AcpCompactionEngine(new Context(), { autoModelContextLimit: false, modelContextLimit: 120000 })
+  assert.deepEqual(await fixed.windowFor(agent), { limit: 120000, source: 'explicit' })
+  assert.equal(calls, 1)
 })
 
 test('window: 切模型后 output cap 跟随实时路由（而非 stale 的 agent.options）', async () => {

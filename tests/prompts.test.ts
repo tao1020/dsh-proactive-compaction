@@ -111,7 +111,7 @@ test('M4/prompts 2: default normal nudge — imperative frame + guidance + tip (
   assert.ok(text.includes('HOW TO COMPRESS'), '压缩指导随 nudge 注入（0.5.2 恢复）')
   assert.ok(text.includes('KEEP VERBATIM'), 'KEEP VERBATIM 规则段随 nudge 注入')
   // Tip at end (v0.2.29 统一模板路径：批量提示走 config.prompts.nudge.tip)
-  assert.ok(text.endsWith('💡 Compress all ranges in one call (pass multiple content entries: `content: [{...}, {...}]`).'), 'tip at end')
+  assert.ok(text.endsWith('💡 Compress all consumed ranges in ONE call (`content: [{...}, {...}]`). Do not split them into consecutive calls.'), 'tip at end')
 })
 
 test('M4/prompts 2b: default nudge renders through the template path (seq table, v0.2.29)', () => {
@@ -121,7 +121,7 @@ test('M4/prompts 2b: default nudge renders through the template path (seq table,
   const text = buildNudgeText(fakeDecision(50, false), false, session, wholeSurfaceRangeView(session))
   assert.ok(text.startsWith('COMPRESSION REQUIRED — context usage is at 50%.'), 'imperative frame')
   assert.ok(text.includes('HOW TO COMPRESS'), '0.5.2：规则段随 nudge 注入')
-  assert.ok(text.endsWith('💡 Compress all ranges in one call (pass multiple content entries: `content: [{...}, {...}]`).'), 'default tip at end')
+  assert.ok(text.endsWith('💡 Compress all consumed ranges in ONE call (`content: [{...}, {...}]`). Do not split them into consecutive calls.'), 'default tip at end')
   assert.ok(!text.includes('m00150'), 'kernel ref range sample gone')
   assert.ok(text.includes('copy the mN endpoints as-is — direction-safe'), 'mN endpoint title injected')
   assert.ok(text.includes('m00002..m00002 (seq 2..2)'), 'direction-safe mN endpoints with seq hint injected (the first assistant row; seq 1 is a user-turn barrier)')
@@ -137,10 +137,10 @@ test('M4/prompts 2c: nudge states the array-only content form before the tip (v0
   assert.ok(defaultPath.includes('this tool takes the array form only'), 'default path carries the array-form note')
   assert.ok(defaultPath.includes('compress({ content: [{ startSeq, endSeq, summary }] })'), 'the note spells out the accepted shape')
   assert.ok(
-    defaultPath.indexOf('this tool takes the array form only') < defaultPath.indexOf('💡 Compress all ranges'),
+    defaultPath.indexOf('this tool takes the array form only') < defaultPath.indexOf('💡 Compress all consumed ranges'),
     'the note sits before the tip',
   )
-  assert.ok(defaultPath.endsWith('💡 Compress all ranges in one call (pass multiple content entries: `content: [{...}, {...}]`).'), 'the tip still closes the nudge')
+  assert.ok(defaultPath.endsWith('💡 Compress all consumed ranges in ONE call (`content: [{...}, {...}]`). Do not split them into consecutive calls.'), 'the tip still closes the nudge')
 
   const customTip = buildNudgeText(
     fakeDecision(50, false), false, session, wholeSurfaceRangeView(session),
@@ -188,7 +188,7 @@ test('M4/prompts 5: tool descriptions render the defaults byte-identical', () =>
   const descriptions = Object.fromEntries(makeTools(makeEnv(128000)).map((t) => [t.name, t.description]))
   assert.equal(
     descriptions['compress'],
-    'Replace older conversation ranges with dense summaries you write. Each message seq is a surface reference. Single range: compress({ content: [{ startSeq, endSeq, summary }] }). Batch multiple unrelated ranges in one call (each content entry becomes its own block); keep ranges disjoint. Never compress content the current step is actively using. Compress boundaries are SURFACE SEQS (acp_status Surface: row, latest nudge table) — NOT the block refs (bN, e.g. b1) that acp_status COMPRESSED BLOCKS shows, which are for decompress only. Drilldown mN refs (e.g. m00306) are ALSO accepted as startSeq/endSeq — they are auto-mapped to the live surface seq; an unknown mN (never assigned on the current surface) fails with guidance. Seq refs must come from the CURRENT surface (acp_status or the latest nudge): a span whose edges were shadowed by an earlier compress is auto-remapped to its still-live content, a fully compressed span is reported as already compressed, and invented/other-session seqs fail with guidance. Good compression moments: stage or subtask completion whose details you have fully consumed and will not re-check, strategy switches, intermediate milestones, and wrapping up failed exploration — when the details are consumed and no longer critical for the task ahead. Before compressing, ask: will I need to re-verify any detail from this range in this task? If yes, keep it live. When you write a summary, turn dead-end exploration into a conclusion (what was tried, why it failed, the next step) — not a blow-by-blow; and keep the summary the ONLY record: self-contained, so a later reader (or you, after decompress) can continue without the original. Optional verifiedReadings: string[] per content entry records acceptance readings that are already green (e.g. "t0-fastpath 8/8") — stored structurally on the compaction event so later steps need not re-run them.',
+    'Replace older conversation ranges with dense summaries you write. Each message seq is a surface reference. Single range: compress({ content: [{ startSeq, endSeq, summary }] }). Combine ALL consumed ranges in ONE call, with one entry per disjoint range. Outside emergencies, save at least 10,000 net tokens per batch and leave 5 model requests between batches. If deferred, continue the task instead of retrying. Never compress content the current step is actively using. Compress boundaries are SURFACE SEQS (acp_status Surface: row, latest nudge table) — NOT the block refs (bN, e.g. b1) that acp_status COMPRESSED BLOCKS shows, which are for decompress only. Drilldown mN refs (e.g. m00306) are ALSO accepted as startSeq/endSeq — they are auto-mapped to the live surface seq; an unknown mN (never assigned on the current surface) fails with guidance. Seq refs must come from the CURRENT surface (acp_status or the latest nudge): a span whose edges were shadowed by an earlier compress is auto-remapped to its still-live content, a fully compressed span is reported as already compressed, and invented/other-session seqs fail with guidance. Good compression moments: stage or subtask completion whose details you have fully consumed and will not re-check, strategy switches, intermediate milestones, and wrapping up failed exploration — when the details are consumed and no longer critical for the task ahead. Before compressing, ask: will I need to re-verify any detail from this range in this task? If yes, keep it live. When you write a summary, turn dead-end exploration into a conclusion (what was tried, why it failed, the next step) — not a blow-by-blow; and keep the summary the ONLY record: self-contained, so a later reader (or you, after decompress) can continue without the original. Optional verifiedReadings: string[] per content entry records acceptance readings that are already green (e.g. "t0-fastpath 8/8") — stored structurally on the compaction event so later steps need not re-run them.',
   )
   assert.equal(descriptions['decompress'], 'Recover the original content of a compressed block by its blockId — the kernel block ref `bN` shown by acp_status (e.g. b1), or a compaction id from search_context (read-only; does not unshadow the range). Large blocks are paged so each page stays under the host tool-result trim budget (up to 100 messages per call): pass offset/limit to walk them and follow the continue hint in the result.')
   assert.equal(descriptions['search_context'], 'Search inside compressed blocks (summaries and original content) for information the model no longer sees in context. When a summary lacks a detail you need (exact values, error strings, decisions, verbatim code), SEARCH the compressed blocks FIRST — never guess or reconstruct from memory: search_context(query) locates the right block, then decompress only that block to recover the original.')
@@ -359,7 +359,7 @@ test('M4/prompts 10: empty guidance removes the line cleanly (frame + newline + 
   const text = buildNudgeText(fakeDecision(7, false), false, session, wholeSurfaceRangeView(session), prompts)
   assert.equal(text, `${frame}\n${rangeTable(session, wholeSurfaceRangeView(session))}`)
   assert.ok(!text.includes('HOW TO COMPRESS'))
-  assert.ok(!text.includes('Compress all ranges'))
+  assert.ok(!text.includes('Compress all consumed ranges'))
 })
 
 test('M4/prompts 11: tier line renders (0 tokens) when pending is missing (B2 fallback)', () => {

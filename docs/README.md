@@ -4,7 +4,7 @@
 
 > **Fork** — [tao1020/dsh-proactive-compaction](https://github.com/tao1020/dsh-proactive-compaction) publishes installable builds on [GitHub Releases](https://github.com/tao1020/dsh-proactive-compaction/releases). The npm package is maintained by [JiewiW/dsh-proactive-compaction](https://github.com/JiewiW/dsh-proactive-compaction).
 
-> **⚠️ Beta** — this project (v0.13.1) and the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) are both in **public beta**: do not use in engineering / production environments.
+> **⚠️ Beta** — this project (v0.14.0) and the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) are both in **public beta**: do not use in engineering / production environments.
 
 Model-driven context management (Active Context Pruning / ACP) for the DeepSeek Harness. Its design derives from [billion-context-pi](https://github.com/ranxianglei/billion-context-pi). The compression core is based on [acp-kernel](https://github.com/ranxianglei/acp-kernel) and maintained in this repository.
 

@@ -4,7 +4,7 @@ A context-compaction backend for [DeepSeek Harness](https://github.com/deepseek-
 
 Forked early on from [ranxianglei/billion-context](https://github.com/ranxianglei/billion-context) and maintained independently here since. The code in `kernel/` is based on [acp-kernel](https://github.com/ranxianglei/acp-kernel). The DeepSeek Harness adapter layer (`src/`) is original work in this repo.
 
-> Version 0.13.1, still under development; DeepSeek Harness itself is also in public beta. Not for production use — later versions may introduce breaking changes.
+> Version 0.14.0, still under development; DeepSeek Harness itself is also in public beta. Not for production use — later versions may introduce breaking changes.
 
 [中文](./README.md)
 
@@ -26,7 +26,7 @@ The one exception: when the provider explicitly reports that the context window 
 Requires Node >= 20. Verified on this machine with DSH 0.4.0-alpha.1; earlier DSH lines have not been verified here, and the peer range stays on `>=0.4.0-alpha.1 <0.5.0-0`. New versions of this fork are installed from a GitHub tag (the npm package of the same name is still published by upstream). The bundle needs no manual configuration:
 
 ```bash
-dsh plugin --profile web add github:tao1020/dsh-proactive-compaction#v0.13.1
+dsh plugin --profile web add github:tao1020/dsh-proactive-compaction#v0.14.0
 ```
 
 This adds the package and [cordis.patch.yml](cordis.patch.yml) to the profile's composition layer. The patch does two things: it disables `compaction-basic` (a realm can host only one `ctx.compaction` backend), and it mounts this engine on the host plane, so the four tools below, the `/acp-prune` command, nudges, and the prompt section apply to every mode in that profile.
@@ -48,7 +48,7 @@ Install prerequisites, custom composition lines, and verification steps are in [
 
 ### Optional Rust acceleration
 
-Starting with `v0.13.0`, Rust can speed up history searches, selected long-session checks and CJK token estimates without changing compression rules or session formats. **The Git install above runs TypeScript and does not include the addon.** For Rust, use the [release package](https://github.com/tao1020/dsh-proactive-compaction/releases/tag/v0.13.1) for your OS and architecture, or build the plugin and addon from the same commit.
+Starting with `v0.13.0`, Rust can speed up history searches, selected long-session checks and CJK token estimates without changing compression rules or session formats. **The Git install above runs TypeScript and does not include the addon.** For Rust, use the [release package](https://github.com/tao1020/dsh-proactive-compaction/releases/tag/v0.14.0) for your OS and architecture, or build the plugin and addon from the same commit.
 
 The default `ACP_NATIVE=auto` falls back to TypeScript if the addon is missing or a call throws. To disable it, set `ACP_NATIVE=off` before restarting the DSH process. See [setup and verification](docs/INSTALL.md) and [measurements and limitations](docs/native-core-design.md).
 
@@ -63,6 +63,12 @@ Four model tools:
 | `search_context` | Searches summaries and original text by keyword, with links back to the owning block. |
 | `acp_status` | Shows the context breakdown, block ledger, nudge decisions, and each block's seq range. Read-only views by block, message, or range preserve all tool calls and results from the same step. |
 
+The model should submit all consumed, disjoint ranges in one `compress` call. ACP counts only validated ranges, subtracting the size of each framed summary from the content it replaces. If the batch would save fewer than 10,000 tokens, ACP defers it without writing summaries or queuing a retry. For example, two ranges saving 6,841 and 5,237 tokens each fall short separately but save 12,078 together.
+
+After a successful model batch, ACP skips ordinary reminders and defers ordinary compression for five model requests. The sixth request is eligible again. Multiple summaries from one call count as one batch. The cooldown survives turns and restarts. In the same user turn, another normal reminder requires a successful model batch since the last reminder, substantial new growth and the usual cooldown and savings checks.
+
+Emergency reminders bypass the cooldown and savings floor, not content protections. They are capped at three per user turn. Manual commands and overflow recovery are exempt from both batch limits.
+
 The slash command `/acp-prune` has four subcommands: `status`, `compress`, `decompress`, and `config`. `status` also shows the window source and output reserve that `acp_status` omits; `config` changes settings at runtime.
 
 The web settings page gains a "Context Compression (ACP)" tab with a force-compression allowlist and a "Compression Analysis" view (pick a session .jsonl and count the compressibility of injected frames locally in the browser — nothing is uploaded and no model is called).
@@ -71,22 +77,24 @@ In the web client, open **Context insights** next to **Chat** at the top of a se
 
 - Below the compaction count, the dashboard estimates the tokens and percentage saved compared with an uncompressed context. Net savings sum the size of the replaced content minus retained summaries and quotes. The percentage is net savings divided by (current usage + net savings). Some older records only support summary-text estimates. The dashboard withholds the percentage when required data is missing.
 - Expand “Cost details” for session-wide usage by chat and extra summary requests, plus input and cache changes around the latest compaction. For two requests on the same model and provider with cache data, enter rates per million tokens to compare those two input costs. Rates stay in the open panel. The log contains no bill, so this percentage cannot establish monetary savings for the session.
-- The header separates the model window, native DSH threshold and ACP input budget. Usage is shown as a share of both the model window and the ACP budget. A manual ACP budget only changes ACP reminders. For example, a 258,400-token window gives a default native threshold of 225,632. With a 1,024,000-token ACP budget, the first 45% reminder comes later at 460,800.
+- The header separates the model window, native DSH threshold and ACP input budget. A manual ceiling changes only the ACP budget, never the model window or the native threshold.
 - The current window comes from request records, with the same route's local projection or resolved window as a fallback. The chart uses the window recorded for each request and follows model changes.
-- DSH evaluates projected usage for the next request, so it can compact before measured input reaches the line. The chart applies the currently readable policy to each recorded window. Default estimates are labeled. The line disappears when native compaction is disabled or a threshold is unavailable.
+- DSH checks projected usage for the next request. The chart checks the active agent preset before the global policy: a preset may run native compaction even when ACP owns the global service. Default estimates are labeled. No line appears if native compaction is explicitly disabled or the threshold is unavailable.
 - Session totals count successful operations across the entire session. The chart counts only operations with a subsequent metered request in the selected range. Several summaries from one matched ACP tool invocation count once. Attempts without summaries are excluded. Summaries without sufficient evidence remain visible as unconfirmed.
-- The trend covers up to 120 recent metered requests. ACP guides are on by default. The right margin shows configured percentages and token values alongside the model window and DSH threshold. Levels above the chart appear separately until you select “Fit all limits”. An archived session can still display the current manual budget and reminders.
+- The trend covers up to 120 recent metered requests. The right margin shows effective ACP percentages and token values. Select “Fit all limits” to see guides above the chart. Without a live agent, estimates use current manual settings and the recorded window, not a historical output reservation.
 - Green circles and vertical lines indicate ACP. Orange diamonds and vertical lines indicate DSH. Each line marks the first metered request after compaction. Multiple operations between requests share a line. Select the number, line or marker to inspect the corresponding records. Operation numbers stay fixed across filters and ranges.
-- History distinguishes ACP tool calls, manual commands, overflow recovery and native DSH compaction. Expand a row to see each summary’s time, source and estimated savings. The input change also includes new content between requests.
+- History distinguishes ACP tool calls, manual commands, overflow recovery and native DSH compaction. Multiple summaries from one `compress` call inside `run_code` count as one operation. When DSH replaces an ACP summary, ACP stops offering that block for compression. It remains available through `search_context` and `decompress`.
 - The visible text estimate excludes folded originals, media and request overhead. If no agent is live, the dashboard can read the selected session's history through the host's read-only interface.
 
 This read-only tab works locally. It makes no model calls, uses no tokens, writes nothing to the conversation, and leaves compaction policy unchanged.
 
 ## Configuration
 
-The context window is detected automatically: first from the host's session projection, then from the model API, falling back to 128000. You normally do not need to set `modelContextLimit`.
+Automatic detection is on by default. ACP uses the session window or looks up the model, then subtracts the known output reservation. `modelContextLimit` caps that input budget. ACP uses the smaller value without subtracting output from the manual ceiling again. With `autoModelContextLimit` off or no window available, ACP uses the manual value or 128,000 tokens if unset.
 
-Nudge timing is driven by three usage-ratio thresholds, 0.45 / 0.70 / 0.85 by default. A single preset name selects a set:
+The initial, strong and emergency reminder levels default to 45%, 70% and 85%. When the native threshold is available, ACP caps the emergency level at 90% of it and lowers the other levels if needed. For a 258,400-token window the default native threshold is 225,632, so the ACP emergency level is at most 203,068. Reminders do not write summaries. DSH may still act first if usage jumps or the model ignores a reminder.
+
+Use `preset` to choose a starting set of ratios:
 
 | `preset` | min / max / emergency | Effect |
 | --- | --- | --- |
@@ -117,7 +125,7 @@ Other settings go in the `config:` field of the composition line; override the b
 | Key | Default | Effect |
 | --- | --- | --- |
 | `autoTools` / `autoCommand` / `autoNudge` | `true` | Whether to register tools, the command, and nudges |
-| `forceCompress` | `off` | `tools-only` appends a firm compression instruction after a nudge without changing the tool list |
+| `forceCompress` | `off` | `tools-only` adds a firm instruction without changing the tool list. It stops after success, deferral, an already-compressed batch or the last allowed emergency reminder. |
 | `maxOverflowRetries` | `1` | Number of automatic retries after a context-window overflow |
 | `settingsEnabled` | `true` | Whether to hook into runtime settings |
 | `prompts` | — | Override the text templates for nudges, the range table, the system prompt section, and tool descriptions; placeholders are validated at construction |
