@@ -15,17 +15,20 @@ import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { Session } from '@deepseek-ai/dsh-session';
 import type { AcpStateStore } from './state.ts';
 import { type KernelConfigInput } from './config.ts';
+import { type ModelBatchPolicy } from './batch-policy.ts';
 import { type AcpWindow } from './window.ts';
 import { type ResolvedPrompts } from './prompts.ts';
 import type { SettingsCommandSurface } from './settings.ts';
 import type { PresetName } from './presets.ts';
 export interface ToolEnvironment extends KernelConfigInput {
+    readonly modelBatch?: ModelBatchPolicy;
     readonly kernel: CompressionCore;
     readonly store: AcpStateStore;
     /** Display-only: the named preset that produced the nudge thresholds above, if any (`/acp-prune status` names it). Never read by the kernel path. */
     readonly preset?: PresetName;
     /** For archived dashboards, distinguish a manual budget from the engine's raw fallback. */
     readonly explicitModelContextLimit?: number;
+    readonly autoModelContextLimit?: boolean;
     /** Resolve the effective context window for an agent (optional: status falls back to modelContextLimit). */
     readonly windowFor?: (agent: Agent) => Promise<AcpWindow>;
     /** Resolved prompt templates (optional: falls back to DEFAULT_RESOLVED). */

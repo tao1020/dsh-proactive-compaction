@@ -143,7 +143,7 @@ export declare function ambientTurnOfText(text: string): number | null;
  * state frames and must keep folding unconditionally.
  */
 export declare function isAmbientRow(event: SessionEvent): boolean;
-export declare function withSummaryFramePrefix(text: string): string;
+export declare function withSummaryFramePrefix(text: string, source?: 'auto' | 'model'): string;
 /**
  * The lead-in of a summary the ENGINE writes itself — today only the
  * context-overflow emergency marker (src/index.ts `compactForOverflow`).
@@ -202,6 +202,9 @@ export declare function surfaceEventsOf(session: Session): SessionEvent[];
  * to anchor a block boundary that cannot find its messages, so T2/T3
  * distillation requires the full log, not just the visible surface.
  */
+export declare function fullLogMessages(session: Session): CoreMessage[];
+export declare function nativeHiddenSeqs(session: Session): ReadonlySet<number>;
+/** The kernel needs ACP originals for distillation, but native history is no longer foldable. */
 export declare function allLogMessages(session: Session): CoreMessage[];
 /** Extract the model-facing text of any surface message event. */
 export declare function extractEventText(event: SessionEvent): string;

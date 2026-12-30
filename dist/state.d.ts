@@ -17,8 +17,9 @@
  * @module dsh-proactive-compaction/state
  */
 import type { Session } from '@deepseek-ai/dsh-session';
-import { type CompressionState } from 'acp-kernel';
+import { type CompressionState, type Config } from 'acp-kernel';
 export declare class AcpStateStore {
+    private readonly coreOverrides?;
     /**
      * Live kernel states, capped by an LRU policy (issue #113): once the cap is
      * reached the coldest session's state is dropped, and its next access
@@ -30,9 +31,10 @@ export declare class AcpStateStore {
      * counters) all self-heal on the session's next turn.
      */
     private readonly states;
-    constructor(limit?: number);
+    constructor(limit?: number, coreOverrides?: Partial<Config> | undefined);
     /** Kernel state for one session, initialised on first access. */
     stateFor(session: Session): CompressionState;
+    private syncNative;
     set(session: Session, state: CompressionState): void;
     delete(session: Session): void;
 }

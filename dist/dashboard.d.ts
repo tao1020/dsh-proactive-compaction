@@ -18,14 +18,8 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type { SessionEvent } from '@deepseek-ai/dsh-session';
 import { type ToolEnvironment } from './tools.ts';
+import { type DashboardLimits, type NativeConfig } from './native-policy.ts';
 export declare const DASHBOARD_RPC_PATH = "/dsh-proactive-compaction";
-interface DashboardLimits {
-    provider?: string;
-    model?: string;
-    modelWindow: number | null;
-    nativeThreshold: number | null;
-    nativeStatus: 'current' | 'estimated' | 'disabled' | 'unknown';
-}
 export interface DashboardTimelinePoint extends DashboardLimits {
     seq: number;
     time: number;
@@ -120,6 +114,7 @@ export interface DashboardWindow {
     limit: number;
     rawLimit: number;
     outputReserved: number;
+    configuredLimit?: number;
     source: string;
     provider: string | null;
     model: string | null;
@@ -153,11 +148,12 @@ export interface DashboardSession {
         };
         nudgeActive: boolean | null;
     } | null;
-    /** Only an explicit budget can be shown without resolving a live model's output reservation. */
+    /** No catalog lookup for archived sessions. The recorded window bounds the manual estimate. */
     manualGuides?: {
         window: {
             limit: number;
             source: 'explicit';
+            configuredLimit?: number;
         };
         thresholds: NonNullable<DashboardSession['pressure']>['thresholds'];
     };
@@ -190,23 +186,6 @@ export interface DashboardSnapshot {
 export interface DashboardEngine {
     /** Read-only snapshot for the given session (or the most recently active one). */
     dashboardSnapshot(sessionId?: string): Promise<DashboardSnapshot>;
-}
-interface NativePolicy {
-    thresholdRatio?: number;
-    headroomTokens?: number;
-    retainTail?: boolean;
-    retainTokens?: number;
-    retainRatio?: number;
-    summarizationProvider?: string;
-    maxTokens?: number;
-    minSummaryTokens?: number;
-}
-interface NativeConfig extends NativePolicy {
-    auto: boolean;
-    modelPolicies?: readonly (NativePolicy & {
-        provider: string;
-        model: string;
-    })[];
 }
 /**
  * Rebuild the per-request context trajectory from durable session events.

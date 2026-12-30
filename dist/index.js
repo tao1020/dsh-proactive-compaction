@@ -6762,6 +6762,9 @@ function createStampTimestampsNode(enabled) {
   };
 }
 var RESPONSES_TURN_SEPARATOR_ID_PREFIX = "acp_turn_sep_";
+function assignMessageRefs(messages, state, config) {
+  return assignRefsNode.run({ messages, state, effects: {} }, { config }).state;
+}
 var assignRefsNode = {
   name: "assign-refs",
   run(io, ctx) {
@@ -8777,11 +8780,6 @@ var LruMap = class extends Map {
   }
 };
 
-// src/region.ts
-import { randomUUID } from "crypto";
-import { CompactionId, compactCheckpointSource, toolPairingBalancedAfter, toolPairingBalancedBefore } from "@deepseek-ai/dsh-compaction";
-import { createUserMessage } from "@deepseek-ai/dsh-llm";
-
 // src/session-events.ts
 function sessionEventsOf(session) {
   const snapshot = session.snapshotEvents?.();
@@ -9147,9 +9145,9 @@ function isAmbientRow(event) {
   if (!ours) return false;
   return extractEventText(event).startsWith(AMBIENT_FRAME_PREFIX);
 }
-function withSummaryFramePrefix(text) {
+function withSummaryFramePrefix(text, source = "auto") {
   if (text.startsWith(SUMMARY_FRAME_PREFIX)) return text;
-  if (isEngineWrittenSummary(text)) return text;
+  if (source === "auto" && isEngineWrittenSummary(text)) return text;
   return `${SUMMARY_FRAME_PREFIX}
 ${text}`;
 }
@@ -9323,7 +9321,7 @@ function extendProjection(events, prev) {
   }
   return { events, names, unresolved, chars, rows: prev ? prev.rows.concat(fresh) : fresh };
 }
-function allLogMessages(session) {
+function fullLogMessages(session) {
   const events = sessionEventsOf(session);
   if (events.length < 256 || !Object.isFrozen(events)) return eventsToCoreMessages(events);
   const prev = projected.get(session);
@@ -9333,6 +9331,50 @@ function allLogMessages(session) {
   if (next.chars > projectionCharLimit) return next.rows;
   projected.set(session, next);
   return next.rows.map((row) => ({ ...row }));
+}
+var nativeCoverage = /* @__PURE__ */ new WeakMap();
+function nativeHiddenSeqs(session) {
+  const generation = session.surface?.replaceGeneration;
+  const prev = nativeCoverage.get(session);
+  if (generation !== void 0 && prev?.generation === generation) return prev.hidden;
+  const events = sessionEventsOf(session);
+  const hidden = prev?.hidden ?? /* @__PURE__ */ new Set();
+  let visible;
+  for (let i = prev?.offset ?? 1; i < events.length; i++) {
+    const checkpoint = events[i];
+    const op = checkpoint.surfaceOp;
+    if (!op || op === "append" || op.op !== "replace") continue;
+    const summary = events[i - 1];
+    if (summary?.type !== "compaction/summary" || isPluginWrittenCompaction(summary.data)) continue;
+    const { compactionId, shadowedRange, shadowedSeqs } = summary.data;
+    const sources = checkpoint.sourceEventSeqs;
+    if (!sources || !shadowedRange || !shadowedSeqs?.length || checkpointCompactionIdOf(checkpoint) !== compactionId || op.startSeq !== shadowedRange.start || op.endSeq !== shadowedRange.end) continue;
+    const offset = sources.length - shadowedSeqs.length;
+    if (offset === 2) {
+      const open = events[sources[0]];
+      if (open?.type !== "compaction/start" || open.data.compactionId !== compactionId || sources[1] !== summary.seq) continue;
+    } else if (offset !== 0) continue;
+    if (shadowedSeqs[0] !== op.startSeq || shadowedSeqs.at(-1) !== op.endSeq) continue;
+    visible ??= new Set(session.surface?.nodes);
+    if (shadowedSeqs.some((seq2, j) => sources[j + offset] !== seq2 || !events[seq2] || seq2 >= summary.seq || visible.has(seq2))) continue;
+    const pending = [...shadowedSeqs];
+    while (pending.length) {
+      const seq2 = pending.pop();
+      if (hidden.has(seq2)) continue;
+      hidden.add(seq2);
+      const source = events[seq2];
+      if (source && isCheckpointNode(source)) {
+        for (const child of source.sourceEventSeqs ?? []) pending.push(child);
+      }
+    }
+  }
+  nativeCoverage.set(session, { generation, offset: Math.max(1, events.length), hidden });
+  return hidden;
+}
+function allLogMessages(session) {
+  const rows = fullLogMessages(session);
+  const hidden = nativeHiddenSeqs(session);
+  return hidden.size ? rows.filter((row) => !hidden.has(Number.parseInt(row.id, 10))) : rows;
 }
 function extractEventText(event) {
   switch (event.type) {
@@ -9801,6 +9843,81 @@ function provenanceOfEvent(event, text) {
   if (isMaterialUserText(text)) return "user-material";
   return "user-turn";
 }
+
+// src/window.ts
+var DEFAULT_CONTEXT_WINDOW = 128e3;
+function windowSourceLabel(window) {
+  if (window.source === "explicit") return "configured";
+  if (window.source === "projection") {
+    return `session projection current route (auto-refreshes on model switch)`;
+  }
+  if (window.source === "auto") {
+    return `auto-detected from ${window.provider ?? "?"}/${window.model ?? "?"}`;
+  }
+  if (window.probeFailed === true) return "default (auto-detection failed \u2014 see /acp-prune config)";
+  return "default (auto-detection unavailable)";
+}
+function projectedContextWindow(agent) {
+  try {
+    const projections = agent.ctx?.get?.("sessionProjections");
+    const window = projections?.snapshot?.(agent.session)?.values?.contextPressure?.contextWindow;
+    if (typeof window === "number" && Number.isInteger(window) && window > 0) return window;
+  } catch {
+  }
+  return recordedContextWindow(agent);
+}
+function recordedContextWindow(agent) {
+  try {
+    const route = agent.session.requestContext();
+    const size = route?.contextWindow;
+    return typeof size === "number" && Number.isSafeInteger(size) && size > 0 ? size : null;
+  } catch {
+    return null;
+  }
+}
+function liveRoute(agent) {
+  let rc;
+  try {
+    rc = agent.session.requestContext();
+  } catch {
+    return null;
+  }
+  if (rc === void 0 || rc === null) return null;
+  const { provider, model } = rc;
+  if (typeof provider !== "string" || provider === "") return null;
+  if (typeof model !== "string" || model === "") return null;
+  return { provider, model };
+}
+function routeFor(agent) {
+  const live = liveRoute(agent);
+  return {
+    provider: live?.provider ?? agent.options.provider ?? "",
+    model: live?.model ?? agent.options.model ?? ""
+  };
+}
+async function probeModelWindow(agent, provider, model) {
+  try {
+    const llm = agent.ctx?.get?.("llm");
+    if (llm?.resolveModelInfo === void 0) return { contextWindow: null, outputReservation: null };
+    const info = await llm.resolveModelInfo(provider, model);
+    const window = info?.context?.contextWindow;
+    const cap = info?.defaultMaxTokens;
+    return {
+      contextWindow: typeof window === "number" && Number.isInteger(window) && window > 0 ? window : null,
+      outputReservation: typeof cap === "number" && Number.isInteger(cap) && cap > 0 ? cap : null
+    };
+  } catch {
+    return { contextWindow: null, outputReservation: null };
+  }
+}
+async function detectContextWindow(agent, provider, model) {
+  return (await probeModelWindow(agent, provider, model)).contextWindow;
+}
+
+// src/region.ts
+import { randomUUID } from "crypto";
+import { CompactionId, compactCheckpointSource, toolPairingBalancedAfter, toolPairingBalancedBefore } from "@deepseek-ai/dsh-compaction";
+import { createUserMessage } from "@deepseek-ai/dsh-llm";
 
 // src/host-tokens.ts
 import { deriveEventMessage } from "@deepseek-ai/dsh-session";
@@ -10681,9 +10798,10 @@ function blockRegistry(session) {
   for (const entry of raw) {
     for (const parent of entry.parentBlockIds) consumed.add(parent);
   }
+  const hidden = nativeHiddenSeqs(session);
   return raw.map((entry) => ({
     ...entry,
-    active: !consumed.has(entry.blockId)
+    active: !consumed.has(entry.blockId) && (entry.summarySeq === null || !hidden.has(entry.summarySeq))
   }));
 }
 function liveCheckpointCarriersInSpan(session, seqs) {
@@ -10839,6 +10957,11 @@ function nextRunIdAfter(blocks) {
   return max + 1;
 }
 var AcpStateStore = class {
+  constructor(limit = DEFAULT_SESSION_CACHE_LIMIT, coreOverrides) {
+    this.coreOverrides = coreOverrides;
+    this.states = new LruMap(limit);
+  }
+  coreOverrides;
   /**
    * Live kernel states, capped by an LRU policy (issue #113): once the cap is
    * reached the coldest session's state is dropped, and its next access
@@ -10850,14 +10973,11 @@ var AcpStateStore = class {
    * counters) all self-heal on the session's next turn.
    */
   states;
-  constructor(limit = DEFAULT_SESSION_CACHE_LIMIT) {
-    this.states = new LruMap(limit);
-  }
   /** Kernel state for one session, initialised on first access. */
   stateFor(session) {
     const id = session.id;
     const existing = this.states.get(id);
-    if (existing !== void 0) return existing;
+    if (existing !== void 0) return this.syncNative(session, existing.state, existing.hiddenCount);
     const state = createInitialState();
     const events = sessionEventsOf(session);
     if (events.some((event) => event.type === "compaction/summary")) {
@@ -10865,11 +10985,21 @@ var AcpStateStore = class {
       state.nextBlockId = nextBlockIdAfter(state.blocks);
       state.nextRunId = nextRunIdAfter(state.blocks);
     }
-    this.states.set(id, state);
-    return state;
+    this.states.set(id, { state, hiddenCount: 0 });
+    return this.syncNative(session, state, 0);
+  }
+  syncNative(session, state, hiddenCount) {
+    const hidden = nativeHiddenSeqs(session);
+    if (hiddenCount === hidden.size) return state;
+    const covered = new Set(blockRegistry(session).filter((entry) => entry.summarySeq !== null && hidden.has(entry.summarySeq)).map((entry) => entry.kernelBlockId));
+    const reserved = assignMessageRefs(fullLogMessages(session), state, defaultConfig(DEFAULT_CONTEXT_WINDOW, this.coreOverrides));
+    const next = { ...reserved, blocks: reserved.blocks.filter((b) => !covered.has(b.blockId)) };
+    this.states.set(session.id, { state: next, hiddenCount: hidden.size });
+    return next;
   }
   set(session, state) {
-    this.states.set(session.id, state);
+    const hiddenCount = this.states.get(session.id)?.hiddenCount ?? 0;
+    this.states.set(session.id, { state, hiddenCount });
   }
   delete(session) {
     this.states.delete(session.id);
@@ -11186,7 +11316,7 @@ function kernelConfigFor(input) {
   if (input.nudgeMinContextLimitPct !== void 0) nudgePatch.minContextLimitPct = input.nudgeMinContextLimitPct;
   if (input.nudgeMaxContextLimitPct !== void 0) nudgePatch.maxContextLimitPct = input.nudgeMaxContextLimitPct;
   if (input.nudgeEmergencyThresholdPct !== void 0) nudgePatch.emergencyThresholdPct = input.nudgeEmergencyThresholdPct;
-  return defaultConfig(input.modelContextLimit, {
+  const config = defaultConfig(input.modelContextLimit, {
     ...input.coreOverrides,
     nudge: {
       ...defaultConfig(input.modelContextLimit).nudge,
@@ -11201,6 +11331,39 @@ function kernelConfigFor(input) {
       ...input.coreOverrides?.nudge
     }
   });
+  const base = config.bandBaseLimit ?? config.modelContextLimit;
+  if (input.nativeThreshold && base > 0) {
+    const nudge = config.nudge;
+    const ceiling = Math.floor(input.nativeThreshold * 0.9) / base;
+    if (ceiling < nudge.emergencyThresholdPct) {
+      nudge.emergencyThresholdPct = ceiling;
+      nudge.maxContextLimitPct = Math.min(nudge.maxContextLimitPct, ceiling * 0.9);
+      nudge.minContextLimitPct = Math.min(nudge.minContextLimitPct, nudge.maxContextLimitPct * 0.9);
+    }
+  }
+  return config;
+}
+
+// src/batch-policy.ts
+function inBatchCooldown(session, policy, phase) {
+  const events = sessionEventsOf(session);
+  let remaining = policy.cooldownRequests + (phase === "tool" ? 1 : 0);
+  for (let i = events.length - 1; i >= 0 && remaining > 0; i--) {
+    const event = events[i];
+    if (event.type === "assistant/message") remaining--;
+    if (isLandedModelCompression(events, i)) return true;
+  }
+  return false;
+}
+function isLandedModelCompression(events, i) {
+  const event = events[i];
+  if (event?.type !== "compaction/summary") return false;
+  const checkpoint = events[i + 1];
+  if (!checkpoint || !checkpoint.surfaceOp || checkpoint.surfaceOp === "append" || checkpoint.surfaceOp.op !== "replace" || checkpointCompactionIdOf(checkpoint) !== event.data.compactionId) return false;
+  const ledger = acpLedgerEvidence(event.data);
+  if (!ledger?.kernelBlockId) return false;
+  if (ledger.topic === "context-overflow recovery" && isEngineWrittenSummary(extractEventText(checkpoint))) return false;
+  return true;
 }
 
 // src/nudge.ts
@@ -11441,7 +11604,7 @@ var DEFAULT_PROMPTS = {
     tier: 'Tier {tier}: {count} tier-{prevTier} block(s) distillable ({tokens} tokens) \u2014 distill them by compressing their checkpoint block IDs [{blocks}] as one range: compress({ content: [{ startSeq: "{firstBlock}", endSeq: "{lastBlock}", summary }] }).',
     breakdown: "Context breakdown: {system}K system | {tool}K tool | {summaries}K summaries | {code}K code | {text}K text",
     growth: "+{growth}K since last nudge",
-    tip: "\u{1F4A1} Compress all ranges in one call (pass multiple content entries: `content: [{...}, {...}]`)."
+    tip: "\u{1F4A1} Compress all consumed ranges in ONE call (`content: [{...}, {...}]`). Do not split them into consecutive calls."
   },
   rangeTable: {
     header: "Surface: {surface}",
@@ -11450,7 +11613,7 @@ var DEFAULT_PROMPTS = {
     footer: 'Compress with: compress({ content: [{ startSeq: "<startRef>", endSeq: "<endRef>", summary }] }) \u2014 pass the mN endpoints VERBATIM as startSeq/endSeq; they are auto-mapped to the live surface seq and are direction-safe. Content is an array: batch multiple unrelated segments in one call, each entry its own block. Keep ranges disjoint. NEVER compute an endpoint from a seq number (e.g. protected-seq + 1): surface seqs are locally non-monotonic, so numeric arithmetic produces a reversed span.\nSnapshot taken at nudge time: the mN refs go stale once the surface moves (a later compress shadows them), so re-run acp_status for fresh refs before compressing.\nBefore you compress any row above, confirm it is truly consumed \u2014 if a span still holds live task state (where you are in the task / open TODOs, paths already ruled out, artifacts already done and where they live), carry that state into your summary or keep the span live. Compressing an in-progress span without carrying its state forces a full re-run afterward.'
   },
   tools: {
-    compress: 'Replace older conversation ranges with dense summaries you write. Each message seq is a surface reference. Single range: compress({ content: [{ startSeq, endSeq, summary }] }). Batch multiple unrelated ranges in one call (each content entry becomes its own block); keep ranges disjoint. Never compress content the current step is actively using. Compress boundaries are SURFACE SEQS (acp_status Surface: row, latest nudge table) \u2014 NOT the block refs (bN, e.g. b1) that acp_status COMPRESSED BLOCKS shows, which are for decompress only. Drilldown mN refs (e.g. m00306) are ALSO accepted as startSeq/endSeq \u2014 they are auto-mapped to the live surface seq; an unknown mN (never assigned on the current surface) fails with guidance. Seq refs must come from the CURRENT surface (acp_status or the latest nudge): a span whose edges were shadowed by an earlier compress is auto-remapped to its still-live content, a fully compressed span is reported as already compressed, and invented/other-session seqs fail with guidance. Good compression moments: stage or subtask completion whose details you have fully consumed and will not re-check, strategy switches, intermediate milestones, and wrapping up failed exploration \u2014 when the details are consumed and no longer critical for the task ahead. Before compressing, ask: will I need to re-verify any detail from this range in this task? If yes, keep it live. When you write a summary, turn dead-end exploration into a conclusion (what was tried, why it failed, the next step) \u2014 not a blow-by-blow; and keep the summary the ONLY record: self-contained, so a later reader (or you, after decompress) can continue without the original. Optional verifiedReadings: string[] per content entry records acceptance readings that are already green (e.g. "t0-fastpath 8/8") \u2014 stored structurally on the compaction event so later steps need not re-run them.',
+    compress: 'Replace older conversation ranges with dense summaries you write. Each message seq is a surface reference. Single range: compress({ content: [{ startSeq, endSeq, summary }] }). Combine ALL consumed ranges in ONE call, with one entry per disjoint range. Outside emergencies, save at least 10,000 net tokens per batch and leave 5 model requests between batches. If deferred, continue the task instead of retrying. Never compress content the current step is actively using. Compress boundaries are SURFACE SEQS (acp_status Surface: row, latest nudge table) \u2014 NOT the block refs (bN, e.g. b1) that acp_status COMPRESSED BLOCKS shows, which are for decompress only. Drilldown mN refs (e.g. m00306) are ALSO accepted as startSeq/endSeq \u2014 they are auto-mapped to the live surface seq; an unknown mN (never assigned on the current surface) fails with guidance. Seq refs must come from the CURRENT surface (acp_status or the latest nudge): a span whose edges were shadowed by an earlier compress is auto-remapped to its still-live content, a fully compressed span is reported as already compressed, and invented/other-session seqs fail with guidance. Good compression moments: stage or subtask completion whose details you have fully consumed and will not re-check, strategy switches, intermediate milestones, and wrapping up failed exploration \u2014 when the details are consumed and no longer critical for the task ahead. Before compressing, ask: will I need to re-verify any detail from this range in this task? If yes, keep it live. When you write a summary, turn dead-end exploration into a conclusion (what was tried, why it failed, the next step) \u2014 not a blow-by-blow; and keep the summary the ONLY record: self-contained, so a later reader (or you, after decompress) can continue without the original. Optional verifiedReadings: string[] per content entry records acceptance readings that are already green (e.g. "t0-fastpath 8/8") \u2014 stored structurally on the compaction event so later steps need not re-run them.',
     decompress: "Recover the original content of a compressed block by its blockId \u2014 the kernel block ref `bN` shown by acp_status (e.g. b1), or a compaction id from search_context (read-only; does not unshadow the range). Large blocks are paged so each page stays under the host tool-result trim budget (up to 100 messages per call): pass offset/limit to walk them and follow the continue hint in the result.",
     searchContext: "Search inside compressed blocks (summaries and original content) for information the model no longer sees in context. When a summary lacks a detail you need (exact values, error strings, decisions, verbatim code), SEARCH the compressed blocks FIRST \u2014 never guess or reconstruct from memory: search_context(query) locates the right block, then decompress only that block to recover the original.",
     acpStatus: 'Context status: overview of the current context \u2014 CONTEXT BREAKDOWN (tool/text/summaries token shares of the visible total), COMPRESSED BLOCKS ledger, and the nudge decision. No args = overview. Percentages are shares of the visible content, not the context window. Note: the block refs in COMPRESSED BLOCKS (bN, e.g. b1) are for decompress; compress uses the Surface: seq range, not bN. Drilldown: pass scope:"compressed" for a per-block list, or scope:"uncompressed" with view:"messages" (every visible message) / view:"ranges" (merged ranges); tool filters to one tool name, sort reorders (size/time/tool; age for compressed), limit caps rows (default 30). Drilldown row refs are kernel ids (mN) \u2014 feed them straight to compress as startSeq/endSeq (auto-mapped to the live surface seq); bN is for decompress, Surface: seqs also work in compress.'
@@ -11584,8 +11747,8 @@ function summaryBudget(tokens, sample, toolPct) {
   const ceiling = dense ? 1800 : repetitive ? 240 : toolPct >= 70 ? 480 : 960;
   return Math.min(tokens, ceiling, Math.max(64, Math.round(tokens * ratio)));
 }
-function rowBudget(session, row) {
-  const seqs = shadowedSeqsOf(session, row.start, row.end);
+var CHECKPOINT_OVERHEAD = estimateHostMessage({ content: [{ type: "text", text: withSummaryFramePrefix("") }] });
+function rowBudget(session, row, seqs) {
   const sample = (seqs.length > 8 ? [...seqs.slice(0, 4), ...seqs.slice(-4)] : seqs).map((seq2) => {
     const event = eventAtOf(session, seq2);
     const text = event ? extractEventText(event) : "";
@@ -11626,7 +11789,7 @@ var repeatPrompts = {
   rangeTable: {
     ...DEFAULT_RESOLVED.rangeTable,
     line: "{startRef}..{endRef} ~{tokens} tokens{media}{composition}{source}",
-    footer: "Batch disjoint rows in compress({content:[{startSeq,endSeq,summary}]}). Copy mN endpoints exactly; refresh stale refs with acp_status. Never calculate endpoints."
+    footer: "Batch ALL consumed disjoint rows in ONE call: compress({content:[{startSeq,endSeq,summary}]}). Copy mN endpoints exactly; refresh stale refs with acp_status. Never calculate endpoints."
   }
 };
 function computeSurfaceBreakdown(state, messages, total, growth) {
@@ -11653,6 +11816,7 @@ function computeSurfaceBreakdown(state, messages, total, growth) {
   return { system, tool, summaries, code, text, total, growth };
 }
 var EMERGENCY_NUDGE_MAX_PER_TURN = 3;
+var normalNudgeCursor = /* @__PURE__ */ new WeakMap();
 function buildNudge(agent, env, lastNudgeTurn, emergencyNudges, onEmergencyCapHit) {
   const session = agent.session;
   const state = env.store.stateFor(session);
@@ -11662,7 +11826,10 @@ function buildNudge(agent, env, lastNudgeTurn, emergencyNudges, onEmergencyCapHi
   const tokenCount = measuredTokenCount(agent, surfaceMessages);
   const config = kernelConfigFor(env);
   const mediaPriceOf = meterMediaPriceResolver(agent, session);
-  const turnNumber = findOpenTurn(sessionEventsOf(session)) ?? 0;
+  const events = sessionEventsOf(session);
+  const turnNumber = findOpenTurn(events) ?? 0;
+  const repeat = lastNudgeTurn.get(session.id) === turnNumber;
+  let rearmed = false;
   const defaults = env.prompts ?? DEFAULT_RESOLVED;
   function render(decision, live, prompts, table) {
     const visible = surfaceCoreMessages(surfaceEvents.filter((event) => !isCheckpointNode(event)));
@@ -11685,21 +11852,51 @@ function buildNudge(agent, env, lastNudgeTurn, emergencyNudges, onEmergencyCapHi
     tokenCount,
     acceptNudge(decision, live) {
       const bd = decision.breakdown;
-      if (!bd.emergencyOverride && lastNudgeTurn.get(session.id) === turnNumber) return false;
-      if (decision.tier !== 1 || bd.overLimit || bd.emergencyOverride || bd.escalationBand) return true;
+      if (bd.emergencyOverride) return true;
+      const policy = env.modelBatch;
+      if (repeat) {
+        const from = normalNudgeCursor.get(session);
+        if (!policy || from === void 0 || !(bd.growth > 0 && bd.growth >= bd.growthFloor)) return false;
+        for (let i = events.length - 2; i >= from; i--) {
+          if (isLandedModelCompression(events, i)) {
+            rearmed = true;
+            break;
+          }
+        }
+        if (!rearmed) return false;
+      }
+      if (policy && inBatchCooldown(session, policy, "pre-step")) return false;
+      if (decision.tier !== 1) {
+        if (!policy) return true;
+        const seqs = (decision.tierTargetBlocks ?? []).map((block) => summarySeqOfKernelBlock(session, block.blockId));
+        const targets = seqs.filter((seq2) => seq2 !== null);
+        if (!targets.length || targets.length !== seqs.length) return false;
+        const visible = new Set(session.surface.nodes);
+        if (!targets.every((seq2) => visible.has(seq2))) return false;
+        const budget2 = targets.length * (decision.tier === 2 ? 100 : 40);
+        return shadowedHostTokens(session, targets) - budget2 - CHECKPOINT_OVERHEAD >= policy.minNetTokens;
+      }
+      const pressure = bd.overLimit || bd.escalationBand;
+      if (pressure && !policy) return true;
       const view = kernelRangeViewOf(decision, live);
       const rows = buildCompressibleSeqRanges(session, view, { mediaPriceOf, activeCode: activeCodeSeqs(surfaceEvents) }).filter((row) => !row.userTurns && row.tokens > 0);
       const standard = defaults.nudge === DEFAULT_RESOLVED.nudge && defaults.rangeTable === DEFAULT_RESOLVED.rangeTable;
-      const brief = standard && recentFullReminder(surfaceEvents);
+      const brief = !pressure && standard && recentFullReminder(surfaceEvents);
       const prompts = brief ? repeatPrompts : defaults;
-      const floor = bd.minPressureBenefit ?? 0;
+      const floor = pressure ? 0 : bd.minPressureBenefit ?? 0;
       const batch = cacheFriendlyBatch(rows, floor);
       if (!batch.length) return false;
-      const budgets = standard ? batch.map((row) => rowBudget(session, row)) : void 0;
-      prepared = render(decision, live, prompts, renderRanges(session, view, prompts, batch, budgets));
+      const spans = batch.map((row) => shadowedSeqsOf(session, row.start, row.end));
+      const budgets = batch.map((row, i) => rowBudget(session, row, spans[i]));
+      const budget = budgets.reduce((sum, cost) => sum + cost, 0);
+      if (policy) {
+        const savings = shadowedHostTokens(session, spans.flat()) - budget - CHECKPOINT_OVERHEAD * batch.length;
+        if (savings < policy.minNetTokens) return false;
+      }
+      prepared = render(decision, live, prompts, renderRanges(session, view, prompts, batch, standard ? budgets : void 0));
       const gross = batch.reduce((sum, row) => sum + row.tokens, 0);
       bd.offeredT1 = gross;
-      const summaries = budgets?.reduce((sum, cost) => sum + cost, 0) ?? gross * 0.25;
+      const summaries = standard ? budget : gross * 0.25;
       return floor === 0 || gross - summaries >= floor + defaultCountTokens(prepared);
     }
   });
@@ -11708,7 +11905,8 @@ function buildNudge(agent, env, lastNudgeTurn, emergencyNudges, onEmergencyCapHi
   if (nudge === void 0 || !nudge.shouldInject) return null;
   const emergency = nudge.breakdown?.emergencyOverride === 1;
   if (!emergency) {
-    if (lastNudgeTurn.get(session.id) === turnNumber) return null;
+    if (repeat && !rearmed) return null;
+    normalNudgeCursor.set(session, events.length);
     lastNudgeTurn.set(session.id, turnNumber);
   } else {
     const record = emergencyNudges.get(session.id);
@@ -11796,64 +11994,6 @@ function renderNudgeFromTemplates(nudge, emergency, session, kernelView, prompts
   }
   if (prompts.nudge.tip !== "") parts.push("", CONTENT_FORM_NOTE, "", prompts.nudge.tip);
   return parts.join("\n").replace(/\n{3,}/g, "\n\n").trim();
-}
-
-// src/window.ts
-var DEFAULT_CONTEXT_WINDOW = 128e3;
-function windowSourceLabel(window) {
-  if (window.source === "explicit") return "configured";
-  if (window.source === "projection") {
-    return `session projection current route (auto-refreshes on model switch)`;
-  }
-  if (window.source === "auto") {
-    return `auto-detected from ${window.provider ?? "?"}/${window.model ?? "?"}`;
-  }
-  if (window.probeFailed === true) return "default (auto-detection failed \u2014 see /acp-prune config)";
-  return "default (auto-detection unavailable)";
-}
-function projectedContextWindow(agent) {
-  const projections = agent.ctx?.get?.("sessionProjections");
-  const window = projections?.snapshot?.(agent.session)?.values?.contextPressure?.contextWindow;
-  if (typeof window === "number" && Number.isInteger(window) && window > 0) return window;
-  return null;
-}
-function liveRoute(agent) {
-  let rc;
-  try {
-    rc = agent.session.requestContext();
-  } catch {
-    return null;
-  }
-  if (rc === void 0 || rc === null) return null;
-  const { provider, model } = rc;
-  if (typeof provider !== "string" || provider === "") return null;
-  if (typeof model !== "string" || model === "") return null;
-  return { provider, model };
-}
-function routeFor(agent) {
-  const live = liveRoute(agent);
-  return {
-    provider: live?.provider ?? agent.options.provider ?? "",
-    model: live?.model ?? agent.options.model ?? ""
-  };
-}
-async function probeModelWindow(agent, provider, model) {
-  const llm = agent.ctx?.get?.("llm");
-  if (llm?.resolveModelInfo === void 0) return { contextWindow: null, outputReservation: null };
-  try {
-    const info = await llm.resolveModelInfo(provider, model);
-    const window = info?.context?.contextWindow;
-    const cap = info?.defaultMaxTokens;
-    return {
-      contextWindow: typeof window === "number" && Number.isInteger(window) && window > 0 ? window : null,
-      outputReservation: typeof cap === "number" && Number.isInteger(cap) && cap > 0 ? cap : null
-    };
-  } catch {
-    return { contextWindow: null, outputReservation: null };
-  }
-}
-async function detectContextWindow(agent, provider, model) {
-  return (await probeModelWindow(agent, provider, model)).contextWindow;
 }
 
 // src/tools.ts
@@ -12200,9 +12340,13 @@ async function handleCompress(env, args, exec) {
   const surfaceMessages = surfaceCoreMessages(surfaceEventsOf(session));
   const tokenCount = resolveTokenCount(agent, surfaceMessages);
   const window = await resolveEffectiveWindow(env, agent);
-  const config = kernelConfigFor({ ...env, modelContextLimit: window.limit });
-  const turn = env.kernel.processTurn({ messages: coreMessages, state, config, tokenCount });
-  env.store.set(session, turn.state);
+  const config = kernelConfigFor({ ...env, modelContextLimit: window.limit, nativeThreshold: window.nativeThreshold });
+  const turn = env.kernel.processTurn({ messages: coreMessages, state, config, tokenCount, acceptNudge: () => false });
+  const policy = turn.nudge?.breakdown.emergencyOverride ? void 0 : env.modelBatch;
+  function defer(reason2) {
+    policy?.onDeferred(session.id);
+    return { text: `Compression deferred: ${reason2}. No summaries written. Continue working; do not retry this batch. Combine all consumed ranges in one call next time.` };
+  }
   const byRaw = turn.state.messageRefs.byRaw;
   const byRef = turn.state.messageRefs.byRef;
   rejectIgnoredTopLevelArgs(args);
@@ -12214,6 +12358,9 @@ async function handleCompress(env, args, exec) {
   }
   args = unwrapped;
   validateContentItems(args.content);
+  if (policy && inBatchCooldown(session, policy, "tool")) {
+    return defer(`cooldown of ${policy.cooldownRequests} intervening model requests after a successful batch`);
+  }
   const ranges = [];
   const alreadyCompressedNotes = [];
   const rejectedNotes = [];
@@ -12363,7 +12510,8 @@ async function handleCompress(env, args, exec) {
   }
   if (ranges.length === 0) {
     const text = ["Compressed 0 block(s), ~0 tokens reclaimed.", ...alreadyCompressedNotes, ...duplicateRangeNotes, ...reorderNotes, ...splitNotes, ...rejectedNotes];
-    if (alreadyCompressedNotes.length > 0) {
+    if (alreadyCompressedNotes.length > 0 && rejectedNotes.length === 0) {
+      env.modelBatch?.onDeferred(session.id);
       text.push("  (all requested ranges were already compressed \u2014 decompress a block to recover its originals)");
     } else if (duplicateRangeNotes.length > 0 && rejectedNotes.length === 0) {
       text.push("  (nothing compressed \u2014 every range resolved to a span an earlier range in this call already covers)");
@@ -12385,10 +12533,6 @@ async function handleCompress(env, args, exec) {
   if (applied.result.errors.length > 0 && applied.result.blocksCreated === 0) {
     return { text: `compress failed: ${applied.result.errors.join("; ")}` };
   }
-  env.store.set(session, applied.state);
-  if (applied.result.blocksCreated > 0 && !exec.parent) {
-    env.compressCallIdsToHide?.add(exec.callId);
-  }
   const previousIds = new Set(turn.state.blocks.map((block) => block.blockId));
   const newBlocks = applied.state.blocks.filter((block) => !previousIds.has(block.blockId));
   const blockByRangeKey = new Map(newBlocks.map((block) => [`${block.startRef}::${block.endRef}`, block]));
@@ -12407,6 +12551,8 @@ async function handleCompress(env, args, exec) {
   }
   const lines = [];
   let skippedRanges = 0;
+  const writes = [];
+  let netTokens = 0;
   for (const range of ranges) {
     const key = `${range.startRef}::${range.endRef}`;
     const block = blockByRangeKey.get(key);
@@ -12424,6 +12570,21 @@ async function handleCompress(env, args, exec) {
       continue;
     }
     const shadowedTokens = shadowedTokensViaMeter(session, shadowed, agent.ctx);
+    const summary = [{ type: "text", text: withSummaryFramePrefix(range.summary, "model") }];
+    netTokens += shadowedTokens - estimateHostMessage({ content: summary });
+    writes.push({ range, block, shadowed, shadowedTokens, summary });
+  }
+  if (policy && writes.length && netTokens < policy.minNetTokens) {
+    return defer(`estimated net savings ${netTokens} tokens below ${policy.minNetTokens} for the whole batch`);
+  }
+  env.store.set(session, applied.state);
+  for (const { range, block, shadowed, shadowedTokens, summary } of writes) {
+    const { start, end } = range;
+    if (!isExactSurfaceSpan(session, start, end, shadowed)) {
+      skippedRanges += 1;
+      lines.push(`  skipped seqs ${start}..${end}: already shadowed by an earlier range in this call`);
+      continue;
+    }
     const tier = block.tier === 2 || block.tier === 3 ? block.tier : 1;
     const parentBlockIds = compactionIdsOfKernelBlocks(session, block.directBlockIds);
     const { provider, model } = routeFor(agent);
@@ -12431,7 +12592,7 @@ async function handleCompress(env, args, exec) {
       start,
       end,
       shadowedSeqs: shadowed,
-      summary: [{ type: "text", text: range.summary }],
+      summary,
       shadowedTokenCount: shadowedTokens,
       provider,
       model,
@@ -12447,6 +12608,7 @@ async function handleCompress(env, args, exec) {
       // B3：已绿验收读数随压缩块落盘（缺位=不写键）
       ...range.verifiedReadings === void 0 ? {} : { verifiedReadings: range.verifiedReadings }
     });
+    if (!exec.parent) env.compressCallIdsToHide?.add(exec.callId);
     const adjusted = start !== range.startSeq || end !== range.endSeq;
     const tierLabel2 = `, tier ${tier}`;
     const readingsLabel = range.verifiedReadings !== void 0 && range.verifiedReadings.length > 0 ? `, verified: ${range.verifiedReadings.join("; ")}` : "";
@@ -12644,7 +12806,7 @@ async function handleStatus(env, rawArgs, exec) {
   const surfaceMessages = surfaceCoreMessages(surface, toolNames);
   const tokenCount = resolveTokenCount(agent, surfaceMessages);
   const window = await resolveEffectiveWindow(env, agent);
-  const config = kernelConfigFor({ ...env, modelContextLimit: window.limit });
+  const config = kernelConfigFor({ ...env, modelContextLimit: window.limit, nativeThreshold: window.nativeThreshold });
   const turn = env.kernel.processTurn({ messages: coreMessages, state, config, tokenCount });
   const statusMessages = surfaceCoreMessages(
     surface.filter((event) => isCheckpointNode(event) === false),
@@ -12704,6 +12866,9 @@ async function handleStatus(env, rawArgs, exec) {
     }
   }
   lines.push("", `Surface: ${surfaceSummary(session)}`);
+  if (env.modelBatch && !turn.nudge?.breakdown.emergencyOverride && inBatchCooldown(session, env.modelBatch, "tool")) {
+    lines.push("Compression cooldown active. Continue working; do not call compress on this request.");
+  }
   if (args.scope === "uncompressed") {
     lines.push("", "Note: drilldown rows are kernel refs (mN) \u2014 feed them straight to compress (auto-mapped to the live surface seq); an unknown mN fails with guidance.");
   }
@@ -12819,7 +12984,7 @@ function resolveAcpSettings(input) {
     acpStatusCompressibleOnly: input.acpStatusCompressibleOnly ?? SETTING_DEFAULTS.acpStatusCompressibleOnly
   };
 }
-var MODEL_CONTEXT_LIMIT_DESCRIPTION = "Manual context window in tokens: a positive integer, e.g. 256000. When set, it overrides automatic detection. Output tokens are not reserved automatically \u2014 reserve them yourself.";
+var MODEL_CONTEXT_LIMIT_DESCRIPTION = "Manual input ceiling in tokens: a positive integer, e.g. 256000. Auto detection uses the smaller of this ceiling and the model window minus the output reservation. When disabled, reserve output yourself.";
 var AcpSettingsSchema = z.object({
   modelContextLimit: z.number().step(1).min(1).description(MODEL_CONTEXT_LIMIT_DESCRIPTION),
   autoModelContextLimit: z.boolean().default(SETTING_DEFAULTS.autoModelContextLimit),
@@ -13162,7 +13327,10 @@ async function statusText(env, agent) {
   const estimated = resolveTokenCount(agent, surfaceMessages);
   const window = await resolveEffectiveWindow(env, agent);
   const limit = window.limit;
-  const windowLine = window.rawLimit !== void 0 && window.outputReserved !== void 0 ? `  context window: ${limit} (raw ${window.rawLimit} \u2212 ${window.outputReserved} output reservation; ${windowSourceLabel(window)})` : `  context window: ${limit} (${windowSourceLabel(window)})`;
+  const config = kernelConfigFor({ ...env, modelContextLimit: limit, nativeThreshold: window.nativeThreshold });
+  const base = config.bandBaseLimit ?? config.modelContextLimit;
+  const note = window.configuredLimit === void 0 ? "" : `min of manual ceiling ${window.configuredLimit} and `;
+  const windowLine = window.rawLimit !== void 0 ? `  context window: ${limit} (${note}raw ${window.rawLimit} \u2212 ${window.outputReserved ?? 0} output reservation; ${windowSourceLabel(window)})` : `  context window: ${limit} (${windowSourceLabel(window)})`;
   const lines = [
     `ACP status \u2014 session ${session.id}`,
     `  blocks: ${ledger.length}`,
@@ -13171,18 +13339,20 @@ async function statusText(env, agent) {
     windowLine
   ];
   lines.push(...formatCostLines(sessionCostStats(events)));
+  const { minContextLimitPct: min, maxContextLimitPct: max, emergencyThresholdPct: emergency } = config.nudge;
   if (env.preset !== void 0) {
-    const ov = env.coreOverrides?.nudge;
     const pct2 = (value) => `${Math.round((value ?? 0) * 100)}%`;
     lines.push(
-      `  preset: ${env.preset} (${PRESETS[env.preset].label}) [min ${pct2(ov?.minContextLimitPct ?? env.nudgeMinContextLimitPct)} \xB7 max ${pct2(ov?.maxContextLimitPct ?? env.nudgeMaxContextLimitPct)} \xB7 emergency ${pct2(ov?.emergencyThresholdPct ?? env.nudgeEmergencyThresholdPct)}]`
+      `  preset: ${env.preset} (${PRESETS[env.preset].label}) [min ${pct2(min)} \xB7 max ${pct2(max)} \xB7 emergency ${pct2(emergency)}]`
     );
+  }
+  if (window.nativeThreshold !== void 0) {
+    lines.push(`  native reference: ${window.nativeThreshold}; ACP emergency: ${Math.round(base * emergency)}`);
   }
   if (window.probeFailed === true) {
     lines.push(`  \u26A0 window auto-detection failed \u2014 using the ${limit} fallback (change modelContextLimit or autoModelContextLimit via /acp-prune config \u2014 or restart \u2014 to re-probe)`);
   }
   const state = structuredClone(env.store.stateFor(session));
-  const config = kernelConfigFor({ ...env, modelContextLimit: limit });
   const turn = env.kernel.processTurn({ messages: coreMessages, state, config, tokenCount: estimated });
   const nudge = turn.nudge;
   if (nudge !== void 0) {
@@ -13191,7 +13361,7 @@ async function statusText(env, agent) {
     lines.push(`  nudge: ${label} \u2014 ${nudge.reason}${candidateNote}`);
     if (!nudge.shouldInject) {
       const maxPct = config.nudge.maxContextLimitPct;
-      const toNudge = Math.max(0, Math.round(maxPct * limit - estimated));
+      const toNudge = Math.max(0, Math.round(maxPct * base - estimated));
       lines.push(`  next nudge: ~${toNudge.toLocaleString()} tokens to go (usage ${Math.round(nudge.contextUsage * 100)}% \u2192 ${Math.round(maxPct * 100)}% line)`);
     }
   }
@@ -13409,6 +13579,58 @@ async function configText(env, rest) {
 var ACP_SYSTEM_PROMPT = renderSystemPrompt(DEFAULT_PROMPTS);
 var ACP_SYSTEM_PROMPT_ORDER = 150;
 
+// src/native-policy.ts
+function readNativePolicy(policy) {
+  const { thresholdRatio, headroomTokens, retainTail, retainTokens, retainRatio, summarizationProvider, maxTokens, minSummaryTokens } = policy;
+  return { thresholdRatio, headroomTokens, retainTail, retainTokens, retainRatio, summarizationProvider, maxTokens, minSummaryTokens };
+}
+function nativeConfigFor(agent) {
+  if (!agent) return void 0;
+  try {
+    const presets = agent.ctx.get("agentPresets");
+    const local = presets?.serviceFor?.(agent, "compaction");
+    const engine = local ?? agent.ctx.get("compaction");
+    const config = engine?.config;
+    const auto = config?.auto;
+    if (!config || typeof auto !== "boolean") return void 0;
+    if (!auto) return { auto };
+    const modelPolicies = config.modelPolicies?.map((policy) => ({
+      provider: policy.provider,
+      model: policy.model,
+      ...readNativePolicy(policy)
+    }));
+    return { auto, modelPolicies, ...readNativePolicy(config) };
+  } catch {
+    return void 0;
+  }
+}
+function limitsFor(route, config) {
+  const window = route.contextWindow;
+  const modelWindow = typeof window === "number" && Number.isSafeInteger(window) && window > 0 ? window : null;
+  const unavailable = { modelWindow, nativeThreshold: null, nativeStatus: "unknown" };
+  if (typeof route.provider === "string" && route.provider) unavailable.provider = route.provider;
+  if (typeof route.model === "string" && route.model) unavailable.model = route.model;
+  if (config?.auto === false) return { ...unavailable, nativeStatus: "disabled" };
+  if (modelWindow === null) return unavailable;
+  const policies = config?.modelPolicies ?? [];
+  if (policies.length && (!route.provider || !route.model)) return unavailable;
+  const override = policies.find((item) => item?.provider === route.provider && item?.model === route.model);
+  const ratio = config ? override?.thresholdRatio ?? config.thresholdRatio : 0.9;
+  const headroom = config ? override?.headroomTokens ?? config.headroomTokens : 32768;
+  if (typeof ratio !== "number" || !(ratio > 0 && ratio <= 1) || typeof headroom !== "number" || !Number.isSafeInteger(headroom) || headroom < 0) return unavailable;
+  const nativeThreshold = Math.floor(Math.min(modelWindow * ratio, modelWindow - headroom));
+  if (nativeThreshold <= 0) return unavailable;
+  const retainTokens = override?.retainRatio === void 0 ? override?.retainTokens ?? config?.retainTokens : void 0;
+  if ((override?.retainTail ?? config?.retainTail) && retainTokens !== void 0 && retainTokens >= nativeThreshold) return unavailable;
+  const minSummary = override?.minSummaryTokens ?? config?.minSummaryTokens;
+  if ((override?.summarizationProvider ?? config?.summarizationProvider) === "" && minSummary !== void 0) {
+    const room = modelWindow - nativeThreshold;
+    const maxTokens = override?.maxTokens ?? config?.maxTokens ?? Infinity;
+    if (minSummary > Math.min(maxTokens, Math.floor(room - Math.min(32768, room / 4)))) return unavailable;
+  }
+  return { ...unavailable, nativeThreshold, nativeStatus: config ? "current" : "estimated" };
+}
+
 // src/ambient.ts
 var MAX_JOB_ROWS = 6;
 function stateWordOf(job) {
@@ -13518,54 +13740,14 @@ function addUsage(group, report) {
   }
   return usage;
 }
-function readNativePolicy(policy) {
-  const { thresholdRatio, headroomTokens, retainTail, retainTokens, retainRatio, summarizationProvider, maxTokens, minSummaryTokens } = policy;
-  return { thresholdRatio, headroomTokens, retainTail, retainTokens, retainRatio, summarizationProvider, maxTokens, minSummaryTokens };
-}
-function nativeConfigFor(agent, env) {
-  if (!agent) return void 0;
-  try {
-    const engine = hostService(agent.ctx, "compaction");
-    if (engine?.env === env) return { auto: false };
-    const config = engine?.config;
-    const auto = config?.auto;
-    if (!config || typeof auto !== "boolean") return void 0;
-    if (!auto) return { auto };
-    const modelPolicies = config.modelPolicies?.map((policy) => ({
-      provider: policy.provider,
-      model: policy.model,
-      ...readNativePolicy(policy)
-    }));
-    return { auto, modelPolicies, ...readNativePolicy(config) };
-  } catch {
-    return void 0;
-  }
-}
-function limitsFor(route, config) {
-  const window = route.contextWindow;
-  const modelWindow = typeof window === "number" && Number.isSafeInteger(window) && window > 0 ? window : null;
-  const unavailable = { modelWindow, nativeThreshold: null, nativeStatus: "unknown" };
-  if (typeof route.provider === "string" && route.provider) unavailable.provider = route.provider;
-  if (typeof route.model === "string" && route.model) unavailable.model = route.model;
-  if (config?.auto === false) return { ...unavailable, nativeStatus: "disabled" };
-  if (modelWindow === null) return unavailable;
-  const policies = config?.modelPolicies ?? [];
-  if (policies.length && (!route.provider || !route.model)) return unavailable;
-  const override = policies.find((item) => item?.provider === route.provider && item?.model === route.model);
-  const ratio = config ? override?.thresholdRatio ?? config.thresholdRatio : 0.9;
-  const headroom = config ? override?.headroomTokens ?? config.headroomTokens : 32768;
-  if (typeof ratio !== "number" || !(ratio > 0 && ratio <= 1) || typeof headroom !== "number" || !Number.isSafeInteger(headroom) || headroom < 0) return unavailable;
-  const nativeThreshold = Math.floor(Math.min(modelWindow * ratio, modelWindow - headroom));
-  if (nativeThreshold <= 0) return unavailable;
-  const retainTokens = override?.retainRatio === void 0 ? override?.retainTokens ?? config?.retainTokens : void 0;
-  if ((override?.retainTail ?? config?.retainTail) && retainTokens !== void 0 && retainTokens >= nativeThreshold) return unavailable;
-  const minSummary = override?.minSummaryTokens ?? config?.minSummaryTokens;
-  if ((override?.summarizationProvider ?? config?.summarizationProvider) === "" && minSummary !== void 0) {
-    const room = modelWindow - nativeThreshold;
-    const maxTokens = override?.maxTokens ?? config?.maxTokens ?? Infinity;
-    if (minSummary > Math.min(maxTokens, Math.floor(room - Math.min(32768, room / 4)))) return unavailable;
-  }
-  return { ...unavailable, nativeThreshold, nativeStatus: config ? "current" : "estimated" };
+function reminderGuides(config, limit) {
+  const base = config.bandBaseLimit ?? config.modelContextLimit;
+  const scale = base / limit;
+  return {
+    minPct: config.nudge.minContextLimitPct * scale,
+    maxPct: config.nudge.maxContextLimitPct * scale,
+    emergencyPct: config.nudge.emergencyThresholdPct * scale
+  };
 }
 function currentLimits(recorded, config, agent, win) {
   if (!agent || recorded.modelWindow !== null) return recorded;
@@ -13613,6 +13795,23 @@ function replacementPrice(data, next, summary) {
   if (data.shadowedRange || op && op !== "append" || !summary) return null;
   return { tokens: defaultCountTokens(summary), estimated: true };
 }
+function compressBoundary(event) {
+  if (event.type === "tool/call" && event.data?.name === "compress") {
+    const id = event.data.callId;
+    return typeof id === "string" && id ? { key: `direct:${id}`, start: true } : null;
+  }
+  if (event.type === "tool/result" && event.data) {
+    const id = toolCallIdOfResultEvent(event);
+    const message = event.data.message;
+    const failed = message?.isError === true || Array.isArray(message?.content) && message.content.some((block) => block?.type === "tool-result" && block.isError === true);
+    return id ? { key: `direct:${id}`, start: false, success: !failed } : null;
+  }
+  const { type, data } = event;
+  if (type !== "tool/ptc-dispatch-start" && type !== "tool/ptc-dispatch" || data?.name !== "compress") return null;
+  const ids = [data.rootCallId, data.parentCallId, data.subCallId];
+  if (!ids.every((id) => typeof id === "string" && id.length > 0)) return null;
+  return { key: `ptc:${JSON.stringify(ids)}`, start: type === "tool/ptc-dispatch-start", success: data.isError === false };
+}
 function buildSessionTimeline(events, config) {
   const allPoints = [];
   const usageTotals = { main: emptyUsage(), summary: emptyUsage() };
@@ -13622,15 +13821,17 @@ function buildSessionTimeline(events, config) {
   let limits = limitsFor({}, config);
   const contextSavings = { netTokens: 0, missing: 0, estimated: 0 };
   for (const [index, event] of events.entries()) {
-    if (event.type === "tool/call" && event.data?.name === "compress") {
-      const id = event.data.callId;
-      if (typeof id === "string" && id) pending.set(id, pending.has(id) ? null : { seq: event.seq, rows: [] });
-    } else if (event.type === "tool/result" && pending.size && event.data) {
-      const id = toolCallIdOfResultEvent(event);
-      if (!id) continue;
-      const call = pending.get(id);
-      if (call) for (const row of call.rows) row.operationSeq = call.seq;
-      pending.delete(id);
+    if (!pending.size && event.type === "tool/result") continue;
+    const boundary = compressBoundary(event);
+    if (boundary) {
+      const { key } = boundary;
+      if (boundary.start) {
+        pending.set(key, pending.has(key) ? null : { seq: event.seq, rows: [] });
+      } else {
+        const call = pending.get(key);
+        if (call && boundary.success) for (const row of call.rows) row.operationSeq = call.seq;
+        pending.delete(key);
+      }
     } else if (event.type === "step/end" || event.type === "turn/end" || event.type === "step/start" || event.type === "turn/start") {
       pending.clear();
     } else if (event.type === "request/context") {
@@ -13844,7 +14045,7 @@ async function collectDashboardSnapshot(ctx, env, requestedSessionId) {
       return false;
     }
   });
-  const nativeConfig = nativeConfigFor(agent, env);
+  const nativeConfig = nativeConfigFor(agent);
   const timeline = buildSessionTimeline(events, nativeConfig);
   const latestHitPct = timeline.points.at(-1)?.hitPct ?? null;
   const avgHitPct = averageHitPct(timeline.points);
@@ -13860,7 +14061,7 @@ async function collectDashboardSnapshot(ctx, env, requestedSessionId) {
       const surfaceMessages = surfaceCoreMessages(surface, toolNames);
       const tokenCount = resolveTokenCount(agent, surfaceMessages);
       const window = await resolveEffectiveWindow(env, agent);
-      const config = kernelConfigFor({ ...env, modelContextLimit: window.limit });
+      const config = kernelConfigFor({ ...env, modelContextLimit: window.limit, nativeThreshold: window.nativeThreshold });
       const turn = env.kernel.processTurn({ messages: coreMessages, state, config, tokenCount });
       blocks = viewBlocks(turn.state.blocks);
       const checkpoints = surface.filter(isCheckpointNode);
@@ -13885,16 +14086,13 @@ async function collectDashboardSnapshot(ctx, env, requestedSessionId) {
           limit: window.limit,
           rawLimit: window.rawLimit ?? window.limit,
           outputReserved: window.outputReserved ?? 0,
+          configuredLimit: window.configuredLimit,
           source: window.source,
           provider: window.provider ?? null,
           model: window.model ?? null,
           probeFailed: window.probeFailed === true
         },
-        thresholds: {
-          minPct: config.nudge.minContextLimitPct,
-          maxPct: config.nudge.maxContextLimitPct,
-          emergencyPct: config.nudge.emergencyThresholdPct
-        },
+        thresholds: reminderGuides(config, window.limit),
         nudgeActive: turn.nudge === void 0 ? null : turn.nudge.shouldInject === true
       };
     } catch {
@@ -13905,16 +14103,13 @@ async function collectDashboardSnapshot(ctx, env, requestedSessionId) {
   let manualGuides;
   if (!pressure) {
     try {
-      const limit = env.explicitModelContextLimit;
-      if (limit !== void 0 && limit > 0) {
-        const { nudge } = kernelConfigFor({ ...env, modelContextLimit: limit });
+      const manual = env.explicitModelContextLimit;
+      if (manual !== void 0 && manual > 0) {
+        const limit = env.autoModelContextLimit === false ? manual : Math.min(manual, limits.modelWindow ?? manual);
+        const config = kernelConfigFor({ ...env, modelContextLimit: limit, nativeThreshold: limits.nativeThreshold ?? void 0 });
         manualGuides = {
-          window: { limit, source: "explicit" },
-          thresholds: {
-            minPct: nudge.minContextLimitPct,
-            maxPct: nudge.maxContextLimitPct,
-            emergencyPct: nudge.emergencyThresholdPct
-          }
+          window: { limit, source: "explicit", ...limit < manual ? { configuredLimit: manual } : {} },
+          thresholds: reminderGuides(config, limit)
         };
       }
     } catch {
@@ -14112,9 +14307,9 @@ var AcpCompactionEngine = class extends CompactionEngine {
    * Sessions currently under prompt-level compression escalation (0.7.0,
    * `forceCompress: 'tools-only'`). Value = the turn in which the first nudge
    * of this escalation was set. The state is scoped to ONE turn: the first
-   * nudge sets it; each FURTHER nudge in the SAME turn appends one STABLE strong
-   * instruction; a successful compress (landed compaction/summary) or a NEW
-   * turn clears it — a user stop / hard kill does NOT emit `agent/status:'idle'`,
+   * nudge sets it; subsequent steps append a STABLE instruction until a batch
+   * succeeds or is deferred, autoNudge is disabled, or a new turn starts.
+   * A user stop / hard kill does NOT emit `agent/status:'idle'`,
    * so turn identity (not idle) is the reliable boundary. Keyed by session id.
    * No tool is ever hidden: the value is only an escalation counter / turn tag.
    */
@@ -14160,7 +14355,7 @@ var AcpCompactionEngine = class extends CompactionEngine {
     const ports = this.config.countTokens !== void 0 ? { countTokens: this.config.countTokens } : {};
     this.kernel = createCore(ports);
     setDocCacheCap(128 * 1024 * 1024);
-    this.store = new AcpStateStore();
+    this.store = new AcpStateStore(void 0, this.config.coreOverrides);
     this.ambientMaxChars = Math.max(0, Math.trunc(this.config.ambient?.maxChars ?? DEFAULT_AMBIENT_MAX_CHARS));
     this.ambientProvider = this.config.ambient?.enabled === false ? null : this.config.ambientProvider ?? this.jobLedgerProvider(ctx);
     const compositionEntry = presetFilledSettingsEntry(config);
@@ -14231,6 +14426,11 @@ var AcpCompactionEngine = class extends CompactionEngine {
     const env = {
       kernel: this.kernel,
       store: this.store,
+      modelBatch: {
+        minNetTokens: 1e4,
+        cooldownRequests: 5,
+        onDeferred: (sessionId) => this.releaseForceCompress(sessionId)
+      },
       // The settings-exposed knobs read LIVE from the settings source, so a
       // settings.yaml edit (or /acp-prune config set) hot-applies to every
       // subsequent call — consumers never see stale numbers. (ToolEnvironment
@@ -14240,6 +14440,9 @@ var AcpCompactionEngine = class extends CompactionEngine {
       },
       get explicitModelContextLimit() {
         return engine.readSettingsSource().modelContextLimit;
+      },
+      get autoModelContextLimit() {
+        return engine.readSettingsSource().autoModelContextLimit;
       },
       get nudgeMinContextLimitPct() {
         return engine.readSettingsSource().nudgeMinContextLimitPct;
@@ -14299,7 +14502,7 @@ var AcpCompactionEngine = class extends CompactionEngine {
         if (name === "commands") registerCommand();
       });
     }
-    const FORCE_COMPRESS_INSTRUCTION = "COMPRESSION STILL REQUIRED \u2014 the previous nudge was not acted on. Call the compress tool NOW in this step and consume the ranges from the range table. Do not answer in prose and do not call any other tool until compress has succeeded.";
+    const FORCE_COMPRESS_INSTRUCTION = "COMPRESSION STILL REQUIRED \u2014 the previous nudge was not acted on. Call the compress tool NOW in this step with all consumed ranges in ONE batch. Do not call another tool until compression succeeds or the batch policy defers it.";
     this.releaseForceCompress = (sessionId) => {
       this.forceCompressSessions.delete(sessionId);
     };
@@ -14365,7 +14568,10 @@ var AcpCompactionEngine = class extends CompactionEngine {
       stripOrphanedSurfaceToolMessages(payload.agent.session);
       traceSessionEvents(payload.agent.session);
       engine.resyncSettings();
-      if (!engine.readSettingsSource().autoNudge) return next();
+      if (!engine.readSettingsSource().autoNudge) {
+        this.releaseForceCompress(payload.agent.session.id);
+        return next();
+      }
       const decision = await next();
       if (decision.kind === "reject") return decision;
       trimLatestLog(payload.agent.session, () => {
@@ -14376,10 +14582,10 @@ var AcpCompactionEngine = class extends CompactionEngine {
           return false;
         }
       });
-      const window = await this.windowFor(payload.agent);
+      const window = await this.windowFor(payload.agent, payload.modelSelection);
       const outcome = buildNudge(
         payload.agent,
-        { ...env, modelContextLimit: window.limit },
+        { ...env, modelContextLimit: window.limit, nativeThreshold: window.nativeThreshold },
         this.lastNudgeTurn,
         this.emergencyNudges,
         () => {
@@ -14391,10 +14597,13 @@ var AcpCompactionEngine = class extends CompactionEngine {
       if (outcome === null) return decision;
       if (this.config.forceCompress === "tools-only") {
         const session = payload.agent.session;
-        this.forceCompressSessions.set(
-          session.id,
-          findOpenTurn(sessionEventsOf(session)) ?? 0
-        );
+        const turn = findOpenTurn(sessionEventsOf(session)) ?? 0;
+        const record = this.emergencyNudges.get(session.id);
+        if (record?.turn === turn && record.count >= EMERGENCY_NUDGE_MAX_PER_TURN) {
+          this.releaseForceCompress(session.id);
+        } else {
+          this.forceCompressSessions.set(session.id, turn);
+        }
       }
       return { kind: "enter", messages: [...decision.messages, outcome.message] };
     });
@@ -14518,25 +14727,6 @@ var AcpCompactionEngine = class extends CompactionEngine {
     registerDashboardRpc(ctx, this);
   }
   /**
-   * Resolve the effective context window for an agent. An explicitly
-   * configured `modelContextLimit` always wins (no probe). Otherwise the live
-   * session projection (`contextPressure.contextWindow`) is preferred when it
-   * discloses one — it tracks the session's CURRENT route, so a mid-session
-   * model switch repairs itself without a restart or config (see
-   * projectedContextWindow). Falls back to probing the model's real window
-   * via `agent.ctx.llm.resolveModelInfo` (cached per provider/model route,
-   * probe failures cached too) and finally to DEFAULT_CONTEXT_WINDOW when
-   * auto-detection is disabled or unavailable. On the auto-detected paths the
-   * adapter's per-request output cap is then SUBTRACTED from the window
-   * (applyReservation): every downstream usage computation must run against
-   * the SUSTAINABLE input budget (window minus output reservation), not the
-   * raw window — a 96K window with a 16K cap carries at most 80K of input,
-   * so the raw denominator understates usage by cap/window (≈17% there, and
-   * far worse on short-window models). An explicit limit keeps the operator's
-   * exact value (they own the denominator); a failed probe keeps the raw
-   * fallback.
-   */
-  /**
    * The default host-state provider: adapt the host's job ledger into a frame.
    *
    * `ctx.jobs` is an OPTIONAL service — a composition that never mounts a job
@@ -14561,40 +14751,49 @@ var AcpCompactionEngine = class extends CompactionEngine {
   async dashboardSnapshot(sessionId) {
     return await collectDashboardSnapshot(this.ctx, this.env, sessionId);
   }
-  async windowFor(agent) {
-    const live = this.readSettingsSource();
-    if (live.modelContextLimit !== void 0) {
-      return { limit: live.modelContextLimit, source: "explicit" };
+  /** Route metadata is shared. Budget and native policy belong to this agent only. */
+  async windowFor(agent, selected) {
+    const { modelContextLimit: manual, autoModelContextLimit: auto } = this.readSettingsSource();
+    const explicit = manual === void 0 ? void 0 : { limit: manual, source: "explicit" };
+    const recorded = routeFor(agent);
+    const switched = selected && (selected.provider !== recorded.provider || selected.model !== recorded.model);
+    const { provider, model } = switched ? selected : recorded;
+    let budget;
+    let contextWindow;
+    if (!auto) {
+      budget = explicit ?? { limit: DEFAULT_CONTEXT_WINDOW, source: "default", provider, model };
+      contextWindow = switched ? void 0 : recordedContextWindow(agent) ?? void 0;
+    } else {
+      const projected2 = switched ? null : projectedContextWindow(agent);
+      const detected = projected2 !== null ? this.applyReservation({ limit: projected2, source: "projection", provider, model }, await this.outputCapFor(agent, provider, model)) : await this.probedWindow(agent, provider, model, manual === void 0);
+      if (detected.probeFailed) return explicit ?? detected;
+      contextWindow = detected.rawLimit ?? detected.limit;
+      budget = manual === void 0 ? detected : {
+        ...detected,
+        limit: Math.min(manual, detected.limit),
+        rawLimit: contextWindow,
+        configuredLimit: manual
+      };
     }
-    const { provider, model } = routeFor(agent);
+    const { nativeThreshold } = limitsFor({ provider, model, contextWindow }, nativeConfigFor(agent));
+    return nativeThreshold ? { ...budget, nativeThreshold } : budget;
+  }
+  async probedWindow(agent, provider, model, warn) {
     const key = `${provider}\0${model}`;
-    if (live.autoModelContextLimit) {
-      const projected2 = projectedContextWindow(agent);
-      if (projected2 !== null) {
-        const cap2 = await this.outputCapFor(agent, provider, model);
-        return this.applyReservation({ limit: projected2, source: "projection", provider, model }, cap2);
-      }
-    }
     const cached = this.windowCache.get(key);
     if (cached !== void 0) return cached;
+    const probe = await probeModelWindow(agent, provider, model);
     let window;
-    let cap = null;
-    if (!live.autoModelContextLimit) {
-      window = { limit: DEFAULT_CONTEXT_WINDOW, source: "default", provider, model };
-    } else {
-      const probe = await probeModelWindow(agent, provider, model);
-      cap = probe.outputReservation;
-      if (probe.contextWindow === null) {
+    if (probe.contextWindow === null) {
+      if (warn) {
         this.ctx.logger.warn(
           `dsh-proactive-compaction: context-window auto-detection failed for ${provider}/${model} \u2014 using the ${DEFAULT_CONTEXT_WINDOW} fallback (change modelContextLimit or autoModelContextLimit via /acp-prune config \u2014 or restart \u2014 to re-probe)`
         );
-        window = { limit: DEFAULT_CONTEXT_WINDOW, source: "default", provider, model, probeFailed: true };
-        cap = null;
-      } else {
-        window = { limit: probe.contextWindow, source: "auto", provider, model };
       }
+      window = { limit: DEFAULT_CONTEXT_WINDOW, source: "default", provider, model, probeFailed: true };
+    } else {
+      window = this.applyReservation({ limit: probe.contextWindow, source: "auto", provider, model }, probe.outputReservation);
     }
-    window = this.applyReservation(window, cap);
     this.windowCache.set(key, window);
     return window;
   }
@@ -14612,7 +14811,10 @@ var AcpCompactionEngine = class extends CompactionEngine {
     for (const warning of effect.warnings) {
       this.ctx.logger.warn(`dsh-proactive-compaction: ${warning}`);
     }
-    if (effect.clearWindowCache) this.windowCache.clear();
+    if (effect.clearWindowCache) {
+      this.windowCache.clear();
+      this.outputReservationCache.clear();
+    }
     if (effect.clearNudgeDedup) this.lastNudgeTurn.clear();
     setForcedCompressPlugins(next.forceCompressPlugins);
   }
@@ -14660,7 +14862,7 @@ var AcpCompactionEngine = class extends CompactionEngine {
     const surfaceMessages = surfaceCoreMessages(surfaceEventsOf(session));
     const tokenCount = resolveTokenCount(agent, surfaceMessages);
     const window = await this.windowFor(agent);
-    const config = kernelConfigFor({ ...this.env, modelContextLimit: window.limit });
+    const config = kernelConfigFor({ ...this.env, modelContextLimit: window.limit, nativeThreshold: window.nativeThreshold });
     const turn = this.kernel.processTurn({ messages: coreMessages, state, config, tokenCount, renderTags: "none" });
     this.store.set(session, turn.state);
     const byRaw = turn.state.messageRefs.byRaw;

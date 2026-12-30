@@ -10,6 +10,7 @@ import { type UserMessage } from '@deepseek-ai/dsh-llm';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { AcpStateStore } from './state.ts';
 import { type KernelRangeView, type MediaPriceOf } from './region.ts';
+import { type ModelBatchPolicy } from './batch-policy.ts';
 import { type KernelConfigInput } from './config.ts';
 import { type ResolvedPrompts } from './prompts.ts';
 /**
@@ -24,6 +25,7 @@ import { type ResolvedPrompts } from './prompts.ts';
  */
 /** Kernel inputs the nudge path shares with the compress tool. */
 export interface NudgeEnvironment extends KernelConfigInput {
+    readonly modelBatch?: ModelBatchPolicy;
     readonly kernel: CompressionCore;
     readonly store: AcpStateStore;
     /** Resolved prompt templates (optional: falls back to DEFAULT_RESOLVED). */
@@ -101,13 +103,13 @@ export declare function computeSurfaceBreakdown(state: CompressionState, message
  * positive-feedback loop where an unrelieved ≥emergency-threshold pressure
  * re-injects a durable emergency nudge on every pre-step forever (issue #108).
  * Mirrors billion-context-pi commit 414acd1 (cap emergency nudge injections per
- * user turn). Normal-pressure nudges remain limited to one per turn regardless.
+ * user turn). The normal reminder budget is independent.
  */
 export declare const EMERGENCY_NUDGE_MAX_PER_TURN = 3;
 /**
  * Decide and build one nudge message for the agent's next pre-step. Returns
  * null when the kernel recommends no nudge or the per-turn budget is spent:
- * normal-pressure nudges fire at most once per user turn, and emergency nudges
+ * normal reminders repeat only after a landed batch and growth; emergencies
  * are capped at {@link EMERGENCY_NUDGE_MAX_PER_TURN} per user turn so an
  * unrelieved ≥threshold pressure cannot re-inject a durable nudge on every
  * pre-step forever (issue #108). Also advances the in-memory kernel state (ref

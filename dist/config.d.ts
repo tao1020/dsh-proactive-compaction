@@ -40,6 +40,8 @@ export declare const DEFAULT_AMBIENT_MAX_CHARS = 600;
 /** The kernel-facing knobs shared by the nudge path and the compress tool. */
 export interface KernelConfigInput {
     readonly modelContextLimit: number;
+    /** DSH automatic compaction line, in raw input tokens (not an ACP percentage). */
+    readonly nativeThreshold?: number;
     /** Lower bound for first-sight and backlog bypasses, not ordinary growth. */
     readonly nudgeMinContextLimitPct?: number;
     /** Nudge window upper bound — over-limit guarantee line. Kernel default: 0.75. */

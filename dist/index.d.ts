@@ -80,12 +80,8 @@ export { ACP_SETTINGS_NAMESPACE, AcpPluginConfigSchema, AcpSettingsSchema, descr
 export type ForceCompressMode = 'off' | 'tools-only';
 export interface AcpConfig {
     /**
-     * The context window used for pressure decisions, in tokens. When omitted,
-     * `autoModelContextLimit` (default true) resolves it automatically: the live
-     * host session projection (`contextPressure.contextWindow`) is preferred,
-     * then the model's real window is probed via
-     * `agent.ctx.llm.resolveModelInfo(provider, model)`; an explicit value
-     * always wins and disables both.
+     * Optional input ceiling. With auto detection on, use the smaller of this
+     * ceiling and the current model window minus the output reservation.
      */
     readonly modelContextLimit?: number;
     /** Auto-resolve the real context window: host session projection first, then the LLM runtime probe. Default true. */
@@ -93,20 +89,14 @@ export interface AcpConfig {
     /** Nudge window lower bound (usage fraction; validation only — the growth-driven trigger has no percentage floor). Kernel default 0.45 — same as billion-context-pi. */
     readonly nudgeMinContextLimitPct?: number;
     /**
-     * Nudge window upper bound — over-limit guarantee line: above this the
-     * kernel injects a nudge regardless of growth or cadence. Engine default
-     * 0.70 (deliberately BELOW the kernel/billion-context-pi default 0.75 and
-     * the host compaction-basic auto-compaction line 0.80, so the forced nudge
-     * always fires first); an explicit value wins over this default — a
-     * same-name key in `coreOverrides.nudge` wins over both (it merges last).
+     * Strong reminder threshold (default 0.70). A preset or explicit override
+     * can change it; native coordination only moves thresholds earlier.
      */
     readonly nudgeMaxContextLimitPct?: number;
     /**
      * Emergency nudge threshold (bypasses the per-turn dedup, but is capped at
      * EMERGENCY_NUDGE_MAX_PER_TURN = 3 injections per user turn — issue #108).
-     * Engine default 0.85 (down from the kernel/billion-context-pi default 0.95:
-     * 95% leaves the model no room to act before the API rejects, and the host's
-     * 80% compaction-basic line shadows it in standard/code/cordis modes).
+     * The engine default is 0.85, capped at 90% of a known native line.
      */
     readonly nudgeEmergencyThresholdPct?: number;
     /**
@@ -153,9 +143,8 @@ export interface AcpConfig {
      * the first in a turn — escalating pressure without ever hiding a tool. No
      * tool list change ⇒ no prompt-prefix cache invalidation, no "unknown tool"
      * deadlock when a compress fails, and no conflict with other plugins that
-     * also strengthen their own prompts. A successful compress (landed
-     * `compaction/summary`) or a new turn clears the escalation state. Default
-     * `'off'` (nudge-only) preserves model agency.
+     * also strengthen their own prompts. Success, batch deferral, disabling
+     * autoNudge or a new turn clears escalation. Default 'off' (nudge-only).
      *
      * Composition-layer only (not a hot-editable settings key), like `prompts` /
      * `autoTools`, so the escalation copy is settled before the first request.
@@ -277,9 +266,9 @@ export declare class AcpCompactionEngine extends CompactionEngine {
      * Sessions currently under prompt-level compression escalation (0.7.0,
      * `forceCompress: 'tools-only'`). Value = the turn in which the first nudge
      * of this escalation was set. The state is scoped to ONE turn: the first
-     * nudge sets it; each FURTHER nudge in the SAME turn appends one STABLE strong
-     * instruction; a successful compress (landed compaction/summary) or a NEW
-     * turn clears it — a user stop / hard kill does NOT emit `agent/status:'idle'`,
+     * nudge sets it; subsequent steps append a STABLE instruction until a batch
+     * succeeds or is deferred, autoNudge is disabled, or a new turn starts.
+     * A user stop / hard kill does NOT emit `agent/status:'idle'`,
      * so turn identity (not idle) is the reliable boundary. Keyed by session id.
      * No tool is ever hidden: the value is only an escalation counter / turn tag.
      */
@@ -317,25 +306,6 @@ export declare class AcpCompactionEngine extends CompactionEngine {
     private readonly overflowSessions;
     constructor(ctx: Context, config?: Partial<AcpConfig>);
     /**
-     * Resolve the effective context window for an agent. An explicitly
-     * configured `modelContextLimit` always wins (no probe). Otherwise the live
-     * session projection (`contextPressure.contextWindow`) is preferred when it
-     * discloses one — it tracks the session's CURRENT route, so a mid-session
-     * model switch repairs itself without a restart or config (see
-     * projectedContextWindow). Falls back to probing the model's real window
-     * via `agent.ctx.llm.resolveModelInfo` (cached per provider/model route,
-     * probe failures cached too) and finally to DEFAULT_CONTEXT_WINDOW when
-     * auto-detection is disabled or unavailable. On the auto-detected paths the
-     * adapter's per-request output cap is then SUBTRACTED from the window
-     * (applyReservation): every downstream usage computation must run against
-     * the SUSTAINABLE input budget (window minus output reservation), not the
-     * raw window — a 96K window with a 16K cap carries at most 80K of input,
-     * so the raw denominator understates usage by cap/window (≈17% there, and
-     * far worse on short-window models). An explicit limit keeps the operator's
-     * exact value (they own the denominator); a failed probe keeps the raw
-     * fallback.
-     */
-    /**
      * The default host-state provider: adapt the host's job ledger into a frame.
      *
      * `ctx.jobs` is an OPTIONAL service — a composition that never mounts a job
@@ -351,7 +321,12 @@ export declare class AcpCompactionEngine extends CompactionEngine {
     private jobLedgerProvider;
     /** Read-only structured snapshot for the local Context Insights Dashboard. */
     dashboardSnapshot(sessionId?: string): Promise<DashboardSnapshot>;
-    windowFor(agent: Agent): Promise<AcpWindow>;
+    /** Route metadata is shared. Budget and native policy belong to this agent only. */
+    windowFor(agent: Agent, selected?: {
+        provider: string;
+        model: string;
+    }): Promise<AcpWindow>;
+    private probedWindow;
     /**
      * Diff handler for runtime settings changes: drop the window cache when a
      * window-related key changed (probe FAILURES are cached too — clearing is

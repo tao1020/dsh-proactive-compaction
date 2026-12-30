@@ -23,6 +23,10 @@ export interface AcpWindow {
     readonly limit: number;
     /** Where the limit came from. */
     readonly source: 'explicit' | 'auto' | 'projection' | 'default';
+    /** Manual input ceiling before the live model budget narrowed it. */
+    readonly configuredLimit?: number;
+    /** Per-agent native line; never cache this with route-level metadata. */
+    readonly nativeThreshold?: number;
     /**
      * Route the window was resolved for. 'auto' reports the probed route;
      * 'projection' returns also set it, from the session's LIVE route (its last
@@ -41,18 +45,9 @@ export interface AcpWindow {
      * silently fell back to 128K and produced false emergency nudges).
      */
     readonly probeFailed?: boolean;
-    /**
-     * The model's TOTAL context window in tokens, before the output reservation
-     * was subtracted. Set only when `outputReserved` is set:
-     * `limit = rawLimit - outputReserved`.
-     */
+    /** Original model window, before the output reservation or manual ceiling. */
     readonly rawLimit?: number;
-    /**
-     * The adapter's per-request output cap (`defaultMaxTokens`) in tokens,
-     * subtracted from `rawLimit` to yield `limit` — the output reservation the
-     * provider guarantees at the end of the window on every request. Set only
-     * when the host discloses it and it is smaller than the raw window.
-     */
+    /** Valid adapter output cap, subtracted only from the original window. */
     readonly outputReserved?: number;
 }
 /** Human label for an AcpWindow's source (used by /acp-prune status). */
@@ -65,9 +60,11 @@ export declare function windowSourceLabel(window: AcpWindow): string;
  * yields the previous model's window (a 1M-window session read as ~96K →
  * false EMERGENCY nudges at 300%+ usage). The projection is refreshed by the
  * host on every request, so it follows the real model without any config.
- * Returns null when the host exposes no projection or disclosed no window.
+ * Fall back to the last recorded request when there is no projection.
  */
 export declare function projectedContextWindow(agent: Agent): number | null;
+/** Reading an existing header does not probe a model or require a projection. */
+export declare function recordedContextWindow(agent: Agent): number | null;
 /**
  * Read the LIVE model route from the session's last `request/context` event.
  * After a mid-session model switch `agent.options` is a stale snapshot (it
