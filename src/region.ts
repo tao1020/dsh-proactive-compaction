@@ -35,6 +35,7 @@ import {
   isHostSnapshotRow,
   isRealUserTurn,
   isSkillCatalogRow,
+  nativeHiddenSeqs,
   formTagOf,
   formFamilyKeyOf,
   provenanceOfEvent,
@@ -1835,9 +1836,10 @@ export function blockRegistry(session: Session): AcpBlockRegistryEntry[] {
   for (const entry of raw) {
     for (const parent of entry.parentBlockIds) consumed.add(parent)
   }
+  const hidden = nativeHiddenSeqs(session)
   return raw.map((entry) => ({
     ...entry,
-    active: !consumed.has(entry.blockId),
+    active: !consumed.has(entry.blockId) && (entry.summarySeq === null || !hidden.has(entry.summarySeq)),
   }))
 }
 

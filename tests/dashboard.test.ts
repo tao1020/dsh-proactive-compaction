@@ -208,7 +208,7 @@ test('dashboard snapshot exposes live pressure, window and history without model
   session.append('request/context', { provider: recorded.provider, model: recorded.model, contextWindow: recorded.modelWindow })
   const before = session.snapshotEvents().length
   const acpOnly = await collectDashboardSnapshot(hostCtx, engine.env)
-  assert.deepEqual(acpOnly.session!.limits, { ...recorded, nativeThreshold: null, nativeStatus: 'disabled' })
+  assert.deepEqual(acpOnly.session!.limits, { ...recorded, nativeThreshold: 225632, nativeStatus: 'estimated' })
   service = { config: { auto: true, thresholdRatio: 0.7, headroomTokens: 1000 } }
   const native = await collectDashboardSnapshot(hostCtx, engine.env)
   assert.equal(native.session!.pressure?.window.limit, 100000)
@@ -218,6 +218,50 @@ test('dashboard snapshot exposes live pressure, window and history without model
   assert.deepEqual(unavailable.session!.limits, { ...recorded, nativeThreshold: 225632, nativeStatus: 'estimated' })
   assert.equal((await collectDashboardSnapshot(hostCtx, engine.env, 'closed')).session, null, 'reject a different session from get()')
   assert.equal(session.snapshotEvents().length, before)
+})
+
+test('dashboard and ACP follow the isolated preset, not the root, and leave room for a last reminder', async () => {
+  const engine = new AcpCompactionEngine(new Context(), { modelContextLimit: 272000,
+    nudgeMinContextLimitPct: 0.55, nudgeMaxContextLimitPct: 0.75, nudgeEmergencyThresholdPct: 0.85 })
+  const session = buildTextSession(4)
+  session.append('request/context', { provider: 'p', model: 'new', contextWindow: 258400 })
+  let policy = { auto: true, thresholdRatio: 0.9, headroomTokens: 32768 }
+  const presets = {
+    serviceFor(target: unknown, name: string) {
+      assert.equal(this, presets)
+      assert.equal(target, agent)
+      assert.equal(name, 'compaction')
+      return { config: policy }
+    },
+  }
+  const agent = { session, options: { provider: 'p', model: 'old' }, ctx: { get(name: string) {
+    if (name === 'compaction') return engine
+    if (name === 'agentPresets') return presets
+    if (name === 'llm') return { resolveModelInfo: async () => ({ defaultMaxTokens: 8192 }) }
+    if (name === 'sessionProjections') return { snapshot: () => ({ values: { contextPressure: { projectedTokens: 209834 } } }) }
+  } } }
+  const ctx = { get(name: string) {
+    if (name === 'sessions') return { list: () => [session] }
+    if (name === 'agents') return { list: () => [agent] }
+  } } as unknown as Context
+  const snapshot = async () => (await collectDashboardSnapshot(ctx, engine.env)).session!
+  const live = await snapshot()
+  assert.equal(live.limits.nativeStatus, 'current')
+  assert.equal(live.limits.nativeThreshold, 225632)
+  assert.equal(live.pressure!.window.limit, 250208)
+  assert.equal(live.pressure!.window.configuredLimit, 272000)
+  const { minPct, maxPct, emergencyPct } = live.pressure!.thresholds
+  assert.equal(Math.round(emergencyPct * 250208), 203068)
+  assert.ok(minPct < maxPct && maxPct < emergencyPct && maxPct <= 0.75)
+  policy = { ...policy, auto: false }
+  const disabled = await snapshot()
+  assert.equal(disabled.limits.nativeStatus, 'disabled')
+  assert.equal(disabled.pressure!.thresholds.emergencyPct, 0.85)
+  policy = { ...policy, auto: true, thresholdRatio: 0.6 }
+  const custom = await snapshot()
+  assert.equal(custom.limits.nativeThreshold, 155040)
+  assert.ok(custom.pressure!.thresholds.emergencyPct * 250208 <= 139537)
+  assert.equal(engine.env.modelContextLimit, 272000, 'never rewrite the configured cap')
 })
 
 test('dashboard reads the current projection independently of a manual ACP budget without rewriting history', async () => {
@@ -254,7 +298,7 @@ test('dashboard reads the current projection independently of a manual ACP budge
     { provider: 'p', model: 'new', modelWindow: 828400, nativeThreshold: 745560, nativeStatus: 'current' })
   assert.equal(snapshot.session?.timeline[0]?.modelWindow, null)
   assert.equal(snapshot.session?.timeline[0]?.nativeThreshold, null)
-  assert.equal(probes, 0)
+  assert.equal(probes, 1, 'read the output limit for this route, even with a manual ceiling')
 
   const byRoute = (model: string) => collectDashboardSnapshot(ctx, {
     ...engine.env,
@@ -321,10 +365,14 @@ test('dashboard keeps metered history without a live agent but never substitutes
   })
   const archived = await collectDashboardSnapshot(ctx, manual.env, String(session.id))
   assert.equal(archived.session!.pressure, null)
-  assert.deepEqual(archived.session!.manualGuides, {
-    window: { limit: 272000, source: 'explicit' },
-    thresholds: { minPct: 0.45, maxPct: 0.7, emergencyPct: 0.85 },
-  })
+  const guides = archived.session!.manualGuides!
+  assert.deepEqual(guides.window, { limit: 200000, source: 'explicit', configuredLimit: 272000 })
+  assert.equal(guides.thresholds.minPct, 0.45)
+  assert.equal(Math.round(guides.thresholds.emergencyPct * 200000), 150508)
+  const fixed = new AcpCompactionEngine(new Context(), { modelContextLimit: 272000, autoModelContextLimit: false })
+  const fixedView = await collectDashboardSnapshot(ctx, fixed.env, String(session.id))
+  assert.equal(fixedView.session!.manualGuides!.window.limit, 272000)
+  assert.equal(Math.round(fixedView.session!.manualGuides!.thresholds.emergencyPct * 272000), 150508)
   assert.equal(result.session!.limits.nativeStatus, 'estimated')
   assert.equal(result.session!.limits.modelWindow, 200000)
   const closed = await collectDashboardSnapshot(ctx, engine.env, 'closed')

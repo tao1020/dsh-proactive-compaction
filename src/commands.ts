@@ -56,8 +56,11 @@ async function statusText(env: ToolEnvironment, agent: Agent): Promise<string> {
   // The window line reveals the output-reservation subtraction: the displayed
   // limit is the SUSTAINABLE input budget the percentage above is measured
   // against, and the raw window stays visible so an operator can see both.
-  const windowLine = window.rawLimit !== undefined && window.outputReserved !== undefined
-    ? `  context window: ${limit} (raw ${window.rawLimit} − ${window.outputReserved} output reservation; ${windowSourceLabel(window)})`
+  const config = kernelConfigFor({ ...env, modelContextLimit: limit, nativeThreshold: window.nativeThreshold })
+  const base = config.bandBaseLimit ?? config.modelContextLimit
+  const note = window.configuredLimit === undefined ? '' : `min of manual ceiling ${window.configuredLimit} and `
+  const windowLine = window.rawLimit !== undefined
+    ? `  context window: ${limit} (${note}raw ${window.rawLimit} − ${window.outputReserved ?? 0} output reservation; ${windowSourceLabel(window)})`
     : `  context window: ${limit} (${windowSourceLabel(window)})`
   const lines = [
     `ACP status — session ${session.id}`,
@@ -69,16 +72,16 @@ async function statusText(env: ToolEnvironment, agent: Agent): Promise<string> {
   lines.push(...formatCostLines(sessionCostStats(events)))
   // Name the active preset (if any) with the thresholds it resolved to: the whole
   // point of a preset is that the user sees at a glance which tier is in effect.
-  // The three numbers mirror kernelConfigFor's merge order — a same-name key in
-  // `coreOverrides.nudge` lands AFTER these env values there, so reading only the
-  // env values would print a lower number than the one actually in force.
+  const { minContextLimitPct: min, maxContextLimitPct: max, emergencyThresholdPct: emergency } = config.nudge
   if (env.preset !== undefined) {
-    const ov = env.coreOverrides?.nudge
     const pct = (value?: number): string => `${Math.round((value ?? 0) * 100)}%`
     lines.push(
       `  preset: ${env.preset} (${PRESETS[env.preset].label})`
-      + ` [min ${pct(ov?.minContextLimitPct ?? env.nudgeMinContextLimitPct)} · max ${pct(ov?.maxContextLimitPct ?? env.nudgeMaxContextLimitPct)} · emergency ${pct(ov?.emergencyThresholdPct ?? env.nudgeEmergencyThresholdPct)}]`,
+      + ` [min ${pct(min)} · max ${pct(max)} · emergency ${pct(emergency)}]`,
     )
+  }
+  if (window.nativeThreshold !== undefined) {
+    lines.push(`  native reference: ${window.nativeThreshold}; ACP emergency: ${Math.round(base * emergency)}`)
   }
   // A failed probe falls back to the 128K default AND is cached for the
   // process lifetime — the /acp-prune panel must say so explicitly, or the operator
@@ -90,7 +93,6 @@ async function statusText(env: ToolEnvironment, agent: Agent): Promise<string> {
   // Nudge arbitration on the SAME inputs the nudge path uses — a read-only
   // diagnostic, so run on a cloned state and never write it back to the store.
   const state = structuredClone(env.store.stateFor(session))
-  const config = kernelConfigFor({ ...env, modelContextLimit: limit })
   const turn = env.kernel.processTurn({ messages: coreMessages, state, config, tokenCount: estimated })
   const nudge = turn.nudge
   if (nudge !== undefined) {
@@ -99,7 +101,7 @@ async function statusText(env: ToolEnvironment, agent: Agent): Promise<string> {
     lines.push(`  nudge: ${label} — ${nudge.reason}${candidateNote}`)
     if (!nudge.shouldInject) {
       const maxPct = config.nudge.maxContextLimitPct
-      const toNudge = Math.max(0, Math.round(maxPct * limit - estimated))
+      const toNudge = Math.max(0, Math.round(maxPct * base - estimated))
       lines.push(`  next nudge: ~${toNudge.toLocaleString()} tokens to go (usage ${Math.round(nudge.contextUsage * 100)}% → ${Math.round(maxPct * 100)}% line)`)
     }
   }

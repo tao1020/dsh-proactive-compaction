@@ -16,7 +16,8 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import type { AcpStateStore } from './state.ts'
 import { kernelConfigFor, type KernelConfigInput } from './config.ts'
-import { AMBIENT_FRAME_PREFIX } from './messages.ts'
+import { AMBIENT_FRAME_PREFIX, withSummaryFramePrefix } from './messages.ts'
+import { inBatchCooldown, type ModelBatchPolicy } from './batch-policy.ts'
 import { resolveTokenCount } from './nudge.ts'
 import { routeFor, type AcpWindow } from './window.ts'
 import {
@@ -47,7 +48,7 @@ import {
   type KernelRangeView,
 } from './region.ts'
 import { allLogMessages, attachmentsOfEvent, buildToolCallIndex, extractEventText, isAgentInstructionsRow, isCheckpointNode, isRealUserTurn, isSkillCatalogRow, surfaceCoreMessages, surfaceEventsOf, toolCallsOf } from './messages.ts'
-import { shadowedTokensViaMeter } from './host-tokens.ts'
+import { estimateHostMessage, shadowedTokensViaMeter } from './host-tokens.ts'
 import { eventAtOf, sessionEventsOf } from './session-events.ts'
 import { logPage } from './tool-economy.ts'
 import { DEFAULT_RESOLVED, type ResolvedPrompts } from './prompts.ts'
@@ -55,12 +56,14 @@ import type { SettingsCommandSurface } from './settings.ts'
 import type { PresetName } from './presets.ts'
 
 export interface ToolEnvironment extends KernelConfigInput {
+  readonly modelBatch?: ModelBatchPolicy
   readonly kernel: CompressionCore
   readonly store: AcpStateStore
   /** Display-only: the named preset that produced the nudge thresholds above, if any (`/acp-prune status` names it). Never read by the kernel path. */
   readonly preset?: PresetName
   /** For archived dashboards, distinguish a manual budget from the engine's raw fallback. */
   readonly explicitModelContextLimit?: number
+  readonly autoModelContextLimit?: boolean
   /** Resolve the effective context window for an agent (optional: status falls back to modelContextLimit). */
   readonly windowFor?: (agent: Agent) => Promise<AcpWindow>
   /** Resolved prompt templates (optional: falls back to DEFAULT_RESOLVED). */
@@ -778,11 +781,15 @@ async function handleCompress(env: ToolEnvironment, args: CompressArgs, exec: To
   const surfaceMessages = surfaceCoreMessages(surfaceEventsOf(session))
   const tokenCount = resolveTokenCount(agent, surfaceMessages)
   const window = await resolveEffectiveWindow(env, agent)
-  const config = kernelConfigFor({ ...env, modelContextLimit: window.limit })
+  const config = kernelConfigFor({ ...env, modelContextLimit: window.limit, nativeThreshold: window.nativeThreshold })
 
-  // Assign refs / advance state exactly like a turn would.
-  const turn = env.kernel.processTurn({ messages: coreMessages, state, config, tokenCount })
-  env.store.set(session, turn.state)
+  // Assign live refs without recording a reminder the model never saw.
+  const turn = env.kernel.processTurn({ messages: coreMessages, state, config, tokenCount, acceptNudge: () => false })
+  const policy = turn.nudge?.breakdown.emergencyOverride ? undefined : env.modelBatch
+  function defer(reason: string): TextOutput {
+    policy?.onDeferred(session.id)
+    return { text: `Compression deferred: ${reason}. No summaries written. Continue working; do not retry this batch. Combine all consumed ranges in one call next time.` }
+  }
   const byRaw = turn.state.messageRefs.byRaw
   // mN drilldown refs resolve against the CURRENT turn's ref map (not the
   // stored state) — acp_status's turn is never persisted, so its mN rows only
@@ -806,6 +813,9 @@ async function handleCompress(env: ToolEnvironment, args: CompressArgs, exec: To
   // Items-level required check AFTER the envelope peel (see
   // validateContentItems for why the schema gate alone cannot do this).
   validateContentItems(args.content!)
+  if (policy && inBatchCooldown(session, policy, 'tool')) {
+    return defer(`cooldown of ${policy.cooldownRequests} intervening model requests after a successful batch`)
+  }
 
   const ranges: Array<
     ResolvedSurfaceRange & {
@@ -891,13 +901,7 @@ async function handleCompress(env: ToolEnvironment, args: CompressArgs, exec: To
       }
       throw error
     }
-    // Host-state frame gate — BEFORE the kernel, like every other rejection in
-    // this loop. Ordering is the whole point: `applyCompression` below already
-    // advances the kernel state (`env.store.set` right after it), so a gate that
-    // ran afterwards would leave a block created in the kernel with no matching
-    // durable transaction on our side — the split-brain state this engine treats
-    // as its worst failure mode. Refusing here means the kernel never sees the
-    // range at all.
+    // Reject host-state frames before applying the candidate batch.
     if (summaryCoversAmbientFrame(range.summary)) {
       rejectedNotes.push(`  ${ambientSummaryRejectionNote(startSeq, endSeq)}`)
       continue
@@ -1072,7 +1076,9 @@ async function handleCompress(env: ToolEnvironment, args: CompressArgs, exec: To
   // a duplicate of an earlier range in the same call.
   if (ranges.length === 0) {
     const text = ['Compressed 0 block(s), ~0 tokens reclaimed.', ...alreadyCompressedNotes, ...duplicateRangeNotes, ...reorderNotes, ...splitNotes, ...rejectedNotes]
-    if (alreadyCompressedNotes.length > 0) {
+    if (alreadyCompressedNotes.length > 0 && rejectedNotes.length === 0) {
+      // A stale offer cannot succeed on retry. Do not start a new cooldown.
+      env.modelBatch?.onDeferred(session.id)
       text.push('  (all requested ranges were already compressed — decompress a block to recover its originals)')
     } else if (duplicateRangeNotes.length > 0 && rejectedNotes.length === 0) {
       text.push('  (nothing compressed — every range resolved to a span an earlier range in this call already covers)')
@@ -1102,16 +1108,6 @@ async function handleCompress(env: ToolEnvironment, args: CompressArgs, exec: To
   if (applied.result.errors.length > 0 && applied.result.blocksCreated === 0) {
     return { text: `compress failed: ${applied.result.errors.join('; ')}` }
   }
-  env.store.set(session, applied.state)
-  // PTC logs only the outer run_code result on the surface. A nested ID
-  // would stay in this set forever, and hiding the parent would lose sibling output.
-  if (applied.result.blocksCreated > 0 && !exec.parent) {
-    // Hide this compress call/result after the tool result lands, so the
-    // compaction summary never sits between an assistant tool_calls block and
-    // its tool response (strict providers reject that sequence).
-    env.compressCallIdsToHide?.add(exec.callId)
-  }
-
   // Match freshly created kernel blocks to the requested ranges by their
   // range key (the kernel stamps startRef/endRef onto each new block).
   const previousIds = new Set(turn.state.blocks.map((block) => block.blockId))
@@ -1136,6 +1132,10 @@ async function handleCompress(env: ToolEnvironment, args: CompressArgs, exec: To
 
   const lines: string[] = []
   let skippedRanges = 0
+  // Price only the blocks that survived kernel validation, using the same
+  // shadow price and framed checkpoint as the dashboard. No writes yet.
+  const writes = []
+  let netTokens = 0
   for (const range of ranges) {
     const key = `${range.startRef}::${range.endRef}`
     const block = blockByRangeKey.get(key)
@@ -1151,13 +1151,7 @@ async function handleCompress(env: ToolEnvironment, args: CompressArgs, exec: To
     // The edges were already balanced above; shadow exactly that span.
     const { start, end } = range
     const shadowed = shadowedSeqsOf(session, start, end)
-    // Last line of defense before the durable write: if an earlier landed
-    // transaction in this batch removed this span from the surface (the kernel
-    // can stamp one block per requested range even when several share refs),
-    // skip instead of transacting — a summary whose shadowedSeqs no longer
-    // name an exact current surface span bricks the session log on next load
-    // (issue #201). runCompactionTransaction re-validates and would throw;
-    // skipping keeps the rest of the batch landing.
+    // Price only exact current spans; stale edges can return a misleading slice.
     if (!isExactSurfaceSpan(session, start, end, shadowed)) {
       skippedRanges += 1
       lines.push(`  skipped seqs ${start}..${end}: already shadowed by an earlier range in this call`)
@@ -1167,6 +1161,23 @@ async function handleCompress(env: ToolEnvironment, args: CompressArgs, exec: To
     // prefer the live meter's per-node prices, fall back to the exact mirror.
     // NEVER defaultCountTokens — that overdraws the meter on CJK (issue #54).
     const shadowedTokens = shadowedTokensViaMeter(session, shadowed, agent.ctx)
+    const summary = [{ type: 'text' as const, text: withSummaryFramePrefix(range.summary, 'model') }]
+    netTokens += shadowedTokens - estimateHostMessage({ content: summary })
+    writes.push({ range, block, shadowed, shadowedTokens, summary })
+  }
+  if (policy && writes.length && netTokens < policy.minNetTokens) {
+    return defer(`estimated net savings ${netTokens} tokens below ${policy.minNetTokens} for the whole batch`)
+  }
+
+  env.store.set(session, applied.state)
+  for (const { range, block, shadowed, shadowedTokens, summary } of writes) {
+    const { start, end } = range
+    // An earlier transaction can invalidate a later overlapping span.
+    if (!isExactSurfaceSpan(session, start, end, shadowed)) {
+      skippedRanges += 1
+      lines.push(`  skipped seqs ${start}..${end}: already shadowed by an earlier range in this call`)
+      continue
+    }
     const tier = block.tier === 2 || block.tier === 3 ? block.tier : 1
     const parentBlockIds = compactionIdsOfKernelBlocks(session, block.directBlockIds)
     // Provenance follows the LIVE route, not `agent.options`: after a mid-session
@@ -1177,7 +1188,7 @@ async function handleCompress(env: ToolEnvironment, args: CompressArgs, exec: To
       start,
       end,
       shadowedSeqs: shadowed,
-      summary: [{ type: 'text', text: range.summary }],
+      summary,
       shadowedTokenCount: shadowedTokens,
       provider,
       model,
@@ -1193,6 +1204,8 @@ async function handleCompress(env: ToolEnvironment, args: CompressArgs, exec: To
       // B3：已绿验收读数随压缩块落盘（缺位=不写键）
       ...(range.verifiedReadings === undefined ? {} : { verifiedReadings: range.verifiedReadings }),
     })
+    // Only hide landed calls. A PTC child has no separate result on the surface.
+    if (!exec.parent) env.compressCallIdsToHide?.add(exec.callId)
     const adjusted = start !== range.startSeq || end !== range.endSeq
     // Always report the tier, even tier 1: a silently-downgraded distill
     // (boundary moved off the checkpoint seq → the kernel folds a plain
@@ -1465,7 +1478,7 @@ async function handleStatus(env: ToolEnvironment, rawArgs: StatusArgs, exec: Too
   const surfaceMessages = surfaceCoreMessages(surface, toolNames)
   const tokenCount = resolveTokenCount(agent, surfaceMessages)
   const window = await resolveEffectiveWindow(env, agent)
-  const config = kernelConfigFor({ ...env, modelContextLimit: window.limit })
+  const config = kernelConfigFor({ ...env, modelContextLimit: window.limit, nativeThreshold: window.nativeThreshold })
   // Run the same pipeline the context transform runs, so what acp_status
   // reports matches what the model actually receives. The returned turn.state
   // carries the freshly assigned refs; it is NOT persisted — acp_status is a
@@ -1584,6 +1597,9 @@ async function handleStatus(env: ToolEnvironment, rawArgs: StatusArgs, exec: Too
     }
   }
   lines.push('', `Surface: ${surfaceSummary(session)}`)
+  if (env.modelBatch && !turn.nudge?.breakdown.emergencyOverride && inBatchCooldown(session, env.modelBatch, 'tool')) {
+    lines.push('Compression cooldown active. Continue working; do not call compress on this request.')
+  }
   // Drilldown rows carry kernel refs (mN, dense log-order ids) — compress
   // accepts them directly (handleCompress reverse-maps mN → live surface seq
   // via the current turn's messageRefs.byRef; issue #31). The Surface anchor

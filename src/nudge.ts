@@ -23,7 +23,7 @@ import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { AcpStateStore } from './state.ts'
 import { activeCodeSeqs } from './active-code.ts'
-import { allLogMessages, extractEventText, isCheckpointNode, sourcePluginOf, surfaceCoreMessages, surfaceEventsOf } from './messages.ts'
+import { allLogMessages, extractEventText, isCheckpointNode, sourcePluginOf, surfaceCoreMessages, surfaceEventsOf, withSummaryFramePrefix } from './messages.ts'
 import {
   buildCompressibleSeqRanges,
   findOpenTurn,
@@ -35,7 +35,8 @@ import {
   type MediaPriceOf,
   type SeqCompressibleRange,
 } from './region.ts'
-import { mediaPriceViaMeter } from './host-tokens.ts'
+import { estimateHostMessage, mediaPriceViaMeter, shadowedHostTokens } from './host-tokens.ts'
+import { inBatchCooldown, isLandedModelCompression, type ModelBatchPolicy } from './batch-policy.ts'
 import { eventAtOf, sessionEventsOf } from './session-events.ts'
 import { kernelConfigFor, type KernelConfigInput } from './config.ts'
 import { DEFAULT_RESOLVED, renderTemplate, type ResolvedPrompts } from './prompts.ts'
@@ -53,6 +54,7 @@ import { DEFAULT_RESOLVED, renderTemplate, type ResolvedPrompts } from './prompt
 
 /** Kernel inputs the nudge path shares with the compress tool. */
 export interface NudgeEnvironment extends KernelConfigInput {
+  readonly modelBatch?: ModelBatchPolicy
   readonly kernel: CompressionCore
   readonly store: AcpStateStore
   /** Resolved prompt templates (optional: falls back to DEFAULT_RESOLVED). */
@@ -251,8 +253,10 @@ export function summaryBudget(tokens: number, sample: string, toolPct: number): 
   return Math.min(tokens, ceiling, Math.max(64, Math.round(tokens * ratio)))
 }
 
-function rowBudget(session: Agent['session'], row: SeqCompressibleRange): number {
-  const seqs = shadowedSeqsOf(session, row.start, row.end)
+// Each summary adds a framed text block and a host message, even with no body.
+const CHECKPOINT_OVERHEAD = estimateHostMessage({ content: [{ type: 'text', text: withSummaryFramePrefix('') }] })
+
+function rowBudget(session: Agent['session'], row: SeqCompressibleRange, seqs: number[]): number {
   const sample = (seqs.length > 8 ? [...seqs.slice(0, 4), ...seqs.slice(-4)] : seqs).map(seq => {
     const event = eventAtOf(session, seq)
     const text = event ? extractEventText(event) : ''
@@ -297,7 +301,7 @@ const repeatPrompts: ResolvedPrompts = {
   rangeTable: {
     ...DEFAULT_RESOLVED.rangeTable,
     line: '{startRef}..{endRef} ~{tokens} tokens{media}{composition}{source}',
-    footer: 'Batch disjoint rows in compress({content:[{startSeq,endSeq,summary}]}). Copy mN endpoints exactly; refresh stale refs with acp_status. Never calculate endpoints.',
+    footer: 'Batch ALL consumed disjoint rows in ONE call: compress({content:[{startSeq,endSeq,summary}]}). Copy mN endpoints exactly; refresh stale refs with acp_status. Never calculate endpoints.',
   },
 }
 
@@ -360,14 +364,17 @@ export function computeSurfaceBreakdown(
  * positive-feedback loop where an unrelieved ≥emergency-threshold pressure
  * re-injects a durable emergency nudge on every pre-step forever (issue #108).
  * Mirrors billion-context-pi commit 414acd1 (cap emergency nudge injections per
- * user turn). Normal-pressure nudges remain limited to one per turn regardless.
+ * user turn). The normal reminder budget is independent.
  */
 export const EMERGENCY_NUDGE_MAX_PER_TURN = 3
+
+// Index of the first event not already accounted for by a normal reminder.
+const normalNudgeCursor = new WeakMap<Agent['session'], number>()
 
 /**
  * Decide and build one nudge message for the agent's next pre-step. Returns
  * null when the kernel recommends no nudge or the per-turn budget is spent:
- * normal-pressure nudges fire at most once per user turn, and emergency nudges
+ * normal reminders repeat only after a landed batch and growth; emergencies
  * are capped at {@link EMERGENCY_NUDGE_MAX_PER_TURN} per user turn so an
  * unrelieved ≥threshold pressure cannot re-inject a durable nudge on every
  * pre-step forever (issue #108). Also advances the in-memory kernel state (ref
@@ -394,7 +401,10 @@ export function buildNudge(
   const tokenCount = measuredTokenCount(agent, surfaceMessages)
   const config = kernelConfigFor(env)
   const mediaPriceOf = meterMediaPriceResolver(agent, session)
-  const turnNumber = findOpenTurn(sessionEventsOf(session)) ?? 0
+  const events = sessionEventsOf(session)
+  const turnNumber = findOpenTurn(events) ?? 0
+  const repeat = lastNudgeTurn.get(session.id) === turnNumber
+  let rearmed = false
   const defaults = env.prompts ?? DEFAULT_RESOLVED
   function render(decision: NudgeDecision, live: CompressionState, prompts: ResolvedPrompts, table?: string) {
     // The kernel sees the entire log. Only count visible messages here, and
@@ -409,23 +419,60 @@ export function buildNudge(
     messages: coreMessages, state, config, tokenCount,
     acceptNudge(decision, live) {
       const bd = decision.breakdown
-      if (!bd.emergencyOverride && lastNudgeTurn.get(session.id) === turnNumber) return false
-      if (decision.tier !== 1 || bd.overLimit || bd.emergencyOverride || bd.escalationBand) return true
+      if (bd.emergencyOverride) return true
+      const policy = env.modelBatch
+      if (repeat) {
+        // Pressure can stay high even after a fold. Require new growth AND a
+        // durable replacement since the last reminder, not just a kernel reset.
+        const from = normalNudgeCursor.get(session)
+        if (!policy || from === undefined || !(bd.growth > 0 && bd.growth >= bd.growthFloor)) return false
+        for (let i = events.length - 2; i >= from; i--) {
+          if (isLandedModelCompression(events, i)) {
+            rearmed = true
+            break
+          }
+        }
+        if (!rearmed) return false
+      }
+      if (policy && inBatchCooldown(session, policy, 'pre-step')) return false
+      if (decision.tier !== 1) {
+        if (!policy) return true
+        // Distillation replaces visible checkpoints, not the originals they cover.
+        const seqs = (decision.tierTargetBlocks ?? []).map(block => summarySeqOfKernelBlock(session, block.blockId))
+        const targets = seqs.filter(seq => seq !== null)
+        if (!targets.length || targets.length !== seqs.length) return false
+        const visible = new Set<number>(session.surface.nodes)
+        if (!targets.every(seq => visible.has(seq))) return false
+        // One replacement for the whole group. Use the per-source soft targets
+        // in TIER2_DISTILL_RULES (50–150) and TIER3_CONDENSE_RULES (~40).
+        const budget = targets.length * (decision.tier === 2 ? 100 : 40)
+        return shadowedHostTokens(session, targets) - budget - CHECKPOINT_OVERHEAD >= policy.minNetTokens
+      }
+      const pressure = bd.overLimit || bd.escalationBand
+      if (pressure && !policy) return true
       const view = kernelRangeViewOf(decision, live)
       const rows = buildCompressibleSeqRanges(session, view, { mediaPriceOf, activeCode: activeCodeSeqs(surfaceEvents) })
         .filter(row => !row.userTurns && row.tokens > 0)
       const standard = defaults.nudge === DEFAULT_RESOLVED.nudge && defaults.rangeTable === DEFAULT_RESOLVED.rangeTable
-      const brief = standard && recentFullReminder(surfaceEvents)
+      const brief = !pressure && standard && recentFullReminder(surfaceEvents)
       const prompts = brief ? repeatPrompts : defaults
       // Gross mass is not savings. Charge the prompt and estimated summaries.
-      const floor = bd.minPressureBenefit ?? 0
+      const floor = pressure ? 0 : bd.minPressureBenefit ?? 0
       const batch = cacheFriendlyBatch(rows, floor)
       if (!batch.length) return false
-      const budgets = standard ? batch.map(row => rowBudget(session, row)) : undefined
-      prepared = render(decision, live, prompts, renderRanges(session, view, prompts, batch, budgets))
+      const spans = batch.map(row => shadowedSeqsOf(session, row.start, row.end))
+      const budgets = batch.map((row, i) => rowBudget(session, row, spans[i]!))
+      const budget = budgets.reduce((sum, cost) => sum + cost, 0)
+      if (policy) {
+        // Use dashboard units for the visible spans; body budgets are only
+        // estimates. The tool prices the actual framed summaries before writing.
+        const savings = shadowedHostTokens(session, spans.flat()) - budget - CHECKPOINT_OVERHEAD * batch.length
+        if (savings < policy.minNetTokens) return false
+      }
+      prepared = render(decision, live, prompts, renderRanges(session, view, prompts, batch, standard ? budgets : undefined))
       const gross = batch.reduce((sum, row) => sum + row.tokens, 0)
       bd.offeredT1 = gross
-      const summaries = budgets?.reduce((sum, cost) => sum + cost, 0) ?? gross * 0.25
+      const summaries = standard ? budget : gross * 0.25
       return floor === 0 || gross - summaries >= floor + defaultCountTokens(prepared)
     },
   })
@@ -436,8 +483,8 @@ export function buildNudge(
   const emergency = nudge.breakdown?.emergencyOverride === 1
 
   if (!emergency) {
-    // Normal-pressure nudge: at most one per user turn (unchanged behavior).
-    if (lastNudgeTurn.get(session.id) === turnNumber) return null
+    if (repeat && !rearmed) return null
+    normalNudgeCursor.set(session, events.length)
     lastNudgeTurn.set(session.id, turnNumber)
   } else {
     // Emergency nudge: bounded per user turn. Without this cap an unrelieved

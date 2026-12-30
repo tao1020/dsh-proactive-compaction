@@ -130,13 +130,13 @@ test('client bundle registers the Context insights conversation tab only', () =>
   }
   assert.match(locale!.zh.paramModelLimitHint, /正整数/)
   assert.match(locale!.zh.paramModelLimitHint, /256000/)
-  assert.match(locale!.zh.paramModelLimitHint, /覆盖自动识别/)
+  assert.match(locale!.zh.paramModelLimitHint, /较小值/)
   assert.match(locale!.zh.paramModelLimitHint, /自行预留输出/)
   assert.match(locale!.zh.paramIntError, /正整数/)
   assert.match(locale!.en.paramModelLimitHint, /positive integer/i)
   assert.match(locale!.en.paramModelLimitHint, /256000/)
-  assert.match(locale!.en.paramModelLimitHint, /overrides automatic detection/i)
-  assert.match(locale!.en.paramModelLimitHint, /reserve them yourself/i)
+  assert.match(locale!.en.paramModelLimitHint, /smaller of/i)
+  assert.match(locale!.en.paramModelLimitHint, /reserve output tokens yourself/i)
   assert.match(locale!.en.paramIntError, /positive integer/i)
 })
 
@@ -179,6 +179,21 @@ test('manual ACP budget does not set the model percentage or hide a native event
   assert.match(html, /226,224 → 111,165/)
   assert.equal(buttons.length, 1)
   assert.match(buttons[0]!, /#514.*ACP.*× 2.*DSH.*× 1/)
+})
+
+test('a live ceiling shows the effective budget, configured value and earlier native-aware reminder', async () => {
+  const limits = { modelWindow: 258400, nativeThreshold: 225632, nativeStatus: 'current' }
+  const html = renderTree(await loadTab().snapshot({
+    id: 'session-test', available: true, limits, totalPoints: 1, history: [],
+    timeline: [{ seq: 1, tokens: 209834, ...limits }],
+    pressure: { tokens: 209834, usagePct: 83.864,
+      window: { limit: 250208, configuredLimit: 272000, rawLimit: 258400, outputReserved: 8192, source: 'projection' },
+      thresholds: { minPct: 0.55, maxPct: 0.73, emergencyPct: 203068 / 250208 },
+    },
+  }), [])
+  assert.match(html, /225,632.*250,208.*手动上限 272,000/)
+  assert.match(html, /203,068/)
+  assert.doesNotMatch(html, /预算比模型窗口高/)
 })
 
 test('vertical markers, right-axis reminders and operation counts stay distinct for a sliced, archived session', async () => {

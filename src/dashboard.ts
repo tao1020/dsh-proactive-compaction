@@ -30,19 +30,12 @@ import {
 } from './messages.ts'
 import { computeSurfaceBreakdown, resolveTokenCount } from './nudge.ts'
 import { resolveEffectiveWindow, type ToolEnvironment } from './tools.ts'
+import { limitsFor, nativeConfigFor, type DashboardLimits, type NativeConfig } from './native-policy.ts'
 import { projectedContextWindow, routeFor } from './window.ts'
 
 export const DASHBOARD_RPC_PATH = '/dsh-proactive-compaction'
 const MAX_TIMELINE_POINTS = 120
 const MAX_SESSIONS = 30
-
-interface DashboardLimits {
-  provider?: string
-  model?: string
-  modelWindow: number | null
-  nativeThreshold: number | null
-  nativeStatus: 'current' | 'estimated' | 'disabled' | 'unknown'
-}
 
 export interface DashboardTimelinePoint extends DashboardLimits {
   seq: number
@@ -144,6 +137,7 @@ export interface DashboardWindow {
   limit: number
   rawLimit: number
   outputReserved: number
+  configuredLimit?: number
   source: string
   provider: string | null
   model: string | null
@@ -175,9 +169,9 @@ export interface DashboardSession {
     thresholds: { minPct: number; maxPct: number; emergencyPct: number }
     nudgeActive: boolean | null
   } | null
-  /** Only an explicit budget can be shown without resolving a live model's output reservation. */
+  /** No catalog lookup for archived sessions. The recorded window bounds the manual estimate. */
   manualGuides?: {
-    window: { limit: number; source: 'explicit' }
+    window: { limit: number; source: 'explicit'; configuredLimit?: number }
     thresholds: NonNullable<DashboardSession['pressure']>['thresholds']
   }
   breakdown: DashboardBreakdown | null
@@ -252,86 +246,18 @@ function addUsage(group: DashboardUsage, report: unknown) {
   return usage
 }
 
-interface NativePolicy {
-  thresholdRatio?: number
-  headroomTokens?: number
-  retainTail?: boolean
-  retainTokens?: number
-  retainRatio?: number
-  summarizationProvider?: string
-  maxTokens?: number
-  minSummaryTokens?: number
-}
-
-interface NativeConfig extends NativePolicy {
-  auto: boolean
-  modelPolicies?: readonly (NativePolicy & { provider: string; model: string })[]
-}
-
-type RequestRoute = { provider?: string; model?: string; contextWindow?: number }
-
-function readNativePolicy(policy: NativePolicy): NativePolicy {
-  const { thresholdRatio, headroomTokens, retainTail, retainTokens, retainRatio, summarizationProvider, maxTokens, minSummaryTokens } = policy
-  return { thresholdRatio, headroomTokens, retainTail, retainTokens, retainRatio, summarizationProvider, maxTokens, minSummaryTokens }
-}
-
-// DSH basic exposes its resolved config on the *agent's* compaction service, not
-// on the global ACP engine. Do not call the service's mutating pressure check.
-function nativeConfigFor(agent: Agent | undefined, env: ToolEnvironment): NativeConfig | undefined {
-  if (!agent) return undefined
-  try {
-    const engine = hostService<{ env?: ToolEnvironment; config?: NativeConfig }>(agent.ctx, 'compaction')
-    if (engine?.env === env) return { auto: false }
-    const config = engine?.config
-    const auto = config?.auto
-    if (!config || typeof auto !== 'boolean') return undefined
-    if (!auto) return { auto }
-    const modelPolicies = config.modelPolicies?.map(policy => ({
-      provider: policy.provider, model: policy.model, ...readNativePolicy(policy),
-    }))
-    return { auto, modelPolicies, ...readNativePolicy(config) }
-  } catch {
-    // A foreign or disposing service may throw even on property access. Keep the timeline.
-    return undefined
+// The chart uses the effective budget as its axis. A custom kernel band base
+// changes the token values, not the budget the rest of the dashboard reports.
+function reminderGuides(config: ReturnType<typeof kernelConfigFor>, limit: number) {
+  const base = config.bandBaseLimit ?? config.modelContextLimit
+  const scale = base / limit
+  return {
+    minPct: config.nudge.minContextLimitPct * scale,
+    maxPct: config.nudge.maxContextLimitPct * scale,
+    emergencyPct: config.nudge.emergencyThresholdPct * scale,
   }
 }
 
-/** Re-evaluate today's DSH policy against each recorded window, before ACP's output reservation. */
-function limitsFor(route: RequestRoute, config: NativeConfig | undefined): DashboardLimits {
-  const window = route.contextWindow
-  const modelWindow = typeof window === 'number' && Number.isSafeInteger(window) && window > 0 ? window : null
-  const unavailable: DashboardLimits = { modelWindow, nativeThreshold: null, nativeStatus: 'unknown' }
-  if (typeof route.provider === 'string' && route.provider) unavailable.provider = route.provider
-  if (typeof route.model === 'string' && route.model) unavailable.model = route.model
-  if (config?.auto === false) return { ...unavailable, nativeStatus: 'disabled' }
-  if (modelWindow === null) return unavailable
-  const policies = config?.modelPolicies ?? []
-  if (policies.length && (!route.provider || !route.model)) return unavailable
-  const override = policies.find(item => item?.provider === route.provider && item?.model === route.model)
-  // With no live config the default line is only an estimate, not evidence that auto is enabled.
-  const ratio = config ? override?.thresholdRatio ?? config.thresholdRatio : 0.9
-  const headroom = config ? override?.headroomTokens ?? config.headroomTokens : 32_768
-  if (typeof ratio !== 'number' || !(ratio > 0 && ratio <= 1)
-    || typeof headroom !== 'number' || !Number.isSafeInteger(headroom) || headroom < 0) return unavailable
-  const nativeThreshold = Math.floor(Math.min(modelWindow * ratio, modelWindow - headroom))
-  if (nativeThreshold <= 0) return unavailable
-  // Suppress known impossible budgets. The session doesn't record historical
-  // completion caps, so this reference cannot predict runtime eligibility.
-  const retainTokens = override?.retainRatio === undefined ? override?.retainTokens ?? config?.retainTokens : undefined
-  if ((override?.retainTail ?? config?.retainTail) && retainTokens !== undefined && retainTokens >= nativeThreshold) return unavailable
-  const minSummary = override?.minSummaryTokens ?? config?.minSummaryTokens
-  if ((override?.summarizationProvider ?? config?.summarizationProvider) === '' && minSummary !== undefined) {
-    // DSH basic's fittedOutputCap keeps a quarter of the remaining room (at most 32K) for error.
-    const room = modelWindow - nativeThreshold
-    const maxTokens = override?.maxTokens ?? config?.maxTokens ?? Infinity
-    if (minSummary > Math.min(maxTokens, Math.floor(room - Math.min(32_768, room / 4)))) return unavailable
-  }
-  return { ...unavailable, nativeThreshold, nativeStatus: config ? 'current' : 'estimated' }
-}
-
-// An explicit ACP budget bypasses windowFor's projection lookup. Read that
-// projection independently for the current card, never for historical points.
-// Never transfer a cached probe from another route, or use the ACP fallback.
 function currentLimits(
   recorded: DashboardLimits, config: NativeConfig | undefined, agent: Agent | undefined, win?: DashboardWindow,
 ): DashboardLimits {
@@ -413,6 +339,29 @@ function replacementPrice(
   return { tokens: defaultCountTokens(summary), estimated: true }
 }
 
+// PTC events are registered by an optional host package, not the base session.
+// Keep their identity separate from direct calls and never expose IDs to the client.
+function compressBoundary(event: SessionEvent) {
+  if (event.type === 'tool/call' && event.data?.name === 'compress') {
+    const id = event.data.callId
+    return typeof id === 'string' && id ? { key: `direct:${id}`, start: true } : null
+  }
+  if (event.type === 'tool/result' && event.data) {
+    const id = toolCallIdOfResultEvent(event)
+    const message = event.data.message as { isError?: boolean; content?: readonly { type: string; isError?: boolean }[] } | undefined
+    const failed = message?.isError === true || (Array.isArray(message?.content)
+      && message.content.some(block => block?.type === 'tool-result' && block.isError === true))
+    return id ? { key: `direct:${id}`, start: false, success: !failed } : null
+  }
+  const { type, data } = event as { type: string; data?: {
+    name?: unknown; subCallId?: unknown; rootCallId?: unknown; parentCallId?: unknown; isError?: unknown
+  } }
+  if ((type !== 'tool/ptc-dispatch-start' && type !== 'tool/ptc-dispatch') || data?.name !== 'compress') return null
+  const ids = [data.rootCallId, data.parentCallId, data.subCallId]
+  if (!ids.every(id => typeof id === 'string' && id.length > 0)) return null
+  return { key: `ptc:${JSON.stringify(ids)}`, start: type === 'tool/ptc-dispatch-start', success: data.isError === false }
+}
+
 /**
  * Rebuild the per-request context trajectory from durable session events.
  * `assistant/message` carries the provider-reported TokenUsage; input counts
@@ -424,22 +373,24 @@ export function buildSessionTimeline(events: readonly SessionEvent[], config?: N
   const history: DashboardCompaction[] = []
   const marks = new Map<string, DashboardCompactionMark>()
   // One compress call writes one summary per accepted range. A durable
-  // tool/call and its matching result bracket the batch, including when
+  // direct or PTC call and its matching result bracket the batch, including when
   // several independent operations share the same metered-request gap.
   const pending = new Map<string, { seq: number; rows: DashboardCompaction[] } | null>()
   let limits = limitsFor({}, config)
   const contextSavings: DashboardContextSavings = { netTokens: 0, missing: 0, estimated: 0 }
 
   for (const [index, event] of events.entries()) {
-    if (event.type === 'tool/call' && event.data?.name === 'compress') {
-      const id = event.data.callId
-      if (typeof id === 'string' && id) pending.set(id, pending.has(id) ? null : { seq: event.seq, rows: [] })
-    } else if (event.type === 'tool/result' && pending.size && event.data) {
-      const id = toolCallIdOfResultEvent(event)
-      if (!id) continue
-      const call = pending.get(id)
-      if (call) for (const row of call.rows) row.operationSeq = call.seq
-      pending.delete(id)
+    if (!pending.size && event.type === 'tool/result') continue
+    const boundary = compressBoundary(event)
+    if (boundary) {
+      const { key } = boundary
+      if (boundary.start) {
+        pending.set(key, pending.has(key) ? null : { seq: event.seq, rows: [] })
+      } else {
+        const call = pending.get(key)
+        if (call && boundary.success) for (const row of call.rows) row.operationSeq = call.seq
+        pending.delete(key)
+      }
     } else if (event.type === 'step/end' || event.type === 'turn/end' || event.type === 'step/start' || event.type === 'turn/start') {
       pending.clear()
     } else if (event.type === 'request/context') {
@@ -700,7 +651,7 @@ export async function collectDashboardSnapshot(
     }
   })
 
-  const nativeConfig = nativeConfigFor(agent, env)
+  const nativeConfig = nativeConfigFor(agent)
   const timeline = buildSessionTimeline(events, nativeConfig)
   const latestHitPct = timeline.points.at(-1)?.hitPct ?? null
   const avgHitPct = averageHitPct(timeline.points)
@@ -717,7 +668,7 @@ export async function collectDashboardSnapshot(
       const surfaceMessages = surfaceCoreMessages(surface, toolNames)
       const tokenCount = resolveTokenCount(agent, surfaceMessages)
       const window = await resolveEffectiveWindow(env, agent)
-      const config = kernelConfigFor({ ...env, modelContextLimit: window.limit })
+      const config = kernelConfigFor({ ...env, modelContextLimit: window.limit, nativeThreshold: window.nativeThreshold })
       const turn = env.kernel.processTurn({ messages: coreMessages, state, config, tokenCount })
       blocks = viewBlocks(turn.state.blocks)
       // The kernel needs the full log for block references. Count only visible
@@ -742,16 +693,13 @@ export async function collectDashboardSnapshot(
           limit: window.limit,
           rawLimit: window.rawLimit ?? window.limit,
           outputReserved: window.outputReserved ?? 0,
+          configuredLimit: window.configuredLimit,
           source: window.source,
           provider: window.provider ?? null,
           model: window.model ?? null,
           probeFailed: window.probeFailed === true,
         },
-        thresholds: {
-          minPct: config.nudge.minContextLimitPct,
-          maxPct: config.nudge.maxContextLimitPct,
-          emergencyPct: config.nudge.emergencyThresholdPct,
-        },
+        thresholds: reminderGuides(config, window.limit),
         nudgeActive: turn.nudge === undefined ? null : turn.nudge.shouldInject === true,
       }
     } catch {
@@ -766,16 +714,13 @@ export async function collectDashboardSnapshot(
   let manualGuides: DashboardSession['manualGuides']
   if (!pressure) {
     try {
-      const limit = env.explicitModelContextLimit
-      if (limit !== undefined && limit > 0) {
-        const { nudge } = kernelConfigFor({ ...env, modelContextLimit: limit })
+      const manual = env.explicitModelContextLimit
+      if (manual !== undefined && manual > 0) {
+        const limit = env.autoModelContextLimit === false ? manual : Math.min(manual, limits.modelWindow ?? manual)
+        const config = kernelConfigFor({ ...env, modelContextLimit: limit, nativeThreshold: limits.nativeThreshold ?? undefined })
         manualGuides = {
-          window: { limit, source: 'explicit' },
-          thresholds: {
-            minPct: nudge.minContextLimitPct,
-            maxPct: nudge.maxContextLimitPct,
-            emergencyPct: nudge.emergencyThresholdPct,
-          },
+          window: { limit, source: 'explicit', ...(limit < manual ? { configuredLimit: manual } : {}) },
+          thresholds: reminderGuides(config, limit),
         }
       }
     } catch {

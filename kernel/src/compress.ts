@@ -1483,9 +1483,19 @@ function createStampTimestampsNode(enabled: boolean): PipelineNode {
 // RETRIEVED_ID_PREFIX mirrors the host's acp_retrieved_ injection id.
 const RESPONSES_TURN_SEPARATOR_ID_PREFIX = "acp_turn_sep_";
 
-const assignRefsNode: PipelineNode = {
+/** Reserve full-history references before a host hides part of the log.
+ * Run only the same ref pass as processTurn, without pruning or nudging. */
+export function assignMessageRefs(
+  messages: CoreMessage[],
+  state: CompressionState,
+  config: Config,
+): CompressionState {
+  return assignRefsNode.run({ messages, state, effects: {} }, { config }).state;
+}
+
+const assignRefsNode = {
   name: "assign-refs",
-  run(io, ctx) {
+  run(io: NodeIO, ctx: Pick<PipelineContext, "config" | "protectedSnapshot">) {
     // #9160: the incremental pass hands the tail to the transforms, so the
     // seed-scanning collectors below have nothing to read — the host's
     // stage-1 snapshot (computed over the full ledger view) is the hand-off.
@@ -1579,7 +1589,7 @@ const assignRefsNode: PipelineNode = {
       : { ...io.state, messageRefs: refResult.map };
     return { ...io, state };
   },
-};
+} satisfies PipelineNode;
 
 interface PassIndex {
   messages?: CoreMessage[];

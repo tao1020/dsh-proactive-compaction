@@ -23,21 +23,22 @@
 
 ## 3. 状态机（每会话）
 
-三个钩子全部在 `src/index.ts`：
+提醒、工具和会话事件共同管理强制状态：
 
 | 事件 | 动作 |
 |---|---|
 | `agent/pre-step` 里 nudge listener 的 after-next 阶段（`buildNudge` 返回非 null） | 把 `sessionId → 当前 turn` 写入 `forceCompressSessions`（进入 pin）；本步**不**发强指令 |
 | `agent/pre-step`（force listener，nudge 之后、ambient 之前） | 若该 session 已 pin 且 open turn 与 pin 一致，向 `decision.messages` 追加一条**恒定**强指令 user message（`source: {kind:'plugin:billion-context', form:'all'}`）——每条后续 step 各一条 |
 | `session/event` 收到 `compaction/summary` | 删除 pin（压缩成功，解除强指令） |
+| 批次暂缓、所有请求区间都已经压缩、发出本轮第 3 次紧急提醒或关闭 `autoNudge` | 解除强指令，继续原任务。没有新摘要就不开始新的冷却期 |
 | `agent/pre-step`（新 turn 第一步） | 若该 session 的 pin 来自**不同 turn**（`findOpenTurn` 比对），清除 pin（见 §4） |
 
 关键点：
 
-- **强指令文本恒定**：`COMPRESSION STILL REQUIRED — the previous nudge was not acted on. Call the compress tool NOW in this step and consume the ranges from the range table. Do not answer in prose and do not call any other tool until compress has succeeded.` 不含动态秒数/百分比/步数，相邻 step 的尾部 KV 缓存可复用。
+- **强指令文本恒定**：`COMPRESSION STILL REQUIRED — the previous nudge was not acted on. Call the compress tool NOW in this step with all consumed ranges in ONE batch. Do not call another tool until compression succeeds or the batch policy defers it.` 不含动态秒数/百分比/步数，相邻 step 的尾部 KV 缓存可复用。
 - **工具列表完全不改动**：`decision.messages` 之外的任何东西都不碰，`llm/stream` 的冻结请求 envelope 原样放行。
 - **listener 顺序是 load-bearing**：`nudge → force → ambient`。nudge 在 after-next 阶段才写 pin，所以 force listener 看到的是**上一步**的 pin——nudge 那一步自身不发强指令（先给模型自愿压缩的机会），从下一步起才追加。
-- 只有**成功落地的压缩**（`compaction/summary`）才解除。压缩失败、部分成功、模型纯文本不调工具——pin 都在本 turn 内保持。
+- 参数错误、无效区间和纯文本回复不会解除强指令。只要有摘要落地，就算成功；策略暂缓时不要求模型反复重试。
 
 ### 为什么移除工具收窄（实测三宗罪）
 
@@ -56,6 +57,7 @@
 修正后的语义：**状态机始终按同一套逻辑切换**——
 - **nudge 触发 → pin**（在当前 turn 内 armed）；
 - **成功 compress → 复位**（`compaction/summary` 落地即解除）；
+- **策略暂缓、区间均已压缩或紧急提醒达到上限 → 复位**（没有新摘要，不开始新的冷却期）；
 - **新 turn 开始 → 清空残留**（无论上一轮怎么结束）。
 
 关键：pin 绑定到 **turn**，不绑定到 idle 事件。因为**用户手动停止 / DSH 被强制中断时不会发 `agent/status:'idle'`**，若靠 idle 释放，pin 会残留到新 turn 的第一个请求，把本不该受限的新 turn 也压上强指令。改用 turn 身份后，新 turn 的第一个 `agent/pre-step` 用 `findOpenTurn(sessionEventsOf(session))` 比对 pin 里记的 turn：不同就清掉。新 turn 是否再次 armed，完全取决于该 turn 是否再次触发 nudge——切换逻辑始终一致。

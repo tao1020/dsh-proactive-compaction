@@ -18,9 +18,11 @@
  */
 
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
-import { createInitialState, type CompressionBlock, type CompressionState } from 'acp-kernel'
+import { assignMessageRefs, createInitialState, defaultConfig, type CompressionBlock, type CompressionState, type Config } from 'acp-kernel'
+import { fullLogMessages, nativeHiddenSeqs } from './messages.ts'
+import { DEFAULT_CONTEXT_WINDOW } from './window.ts'
 import { DEFAULT_SESSION_CACHE_LIMIT, LruMap } from './lru.ts'
-import { rebuildBlockLedger } from './region.ts'
+import { blockRegistry, rebuildBlockLedger } from './region.ts'
 import { sessionEventsOf } from './session-events.ts'
 
 /** Rebuild kernel `CompressionBlock`s from the durable ledger (no kernel run needed). */
@@ -122,9 +124,9 @@ export class AcpStateStore {
    * fields that reset on eviction (tokenSnapshot, nudge cadence, stats
    * counters) all self-heal on the session's next turn.
    */
-  private readonly states: LruMap<string, CompressionState>
+  private readonly states: LruMap<string, { state: CompressionState; hiddenCount: number }>
 
-  constructor(limit: number = DEFAULT_SESSION_CACHE_LIMIT) {
+  constructor(limit: number = DEFAULT_SESSION_CACHE_LIMIT, private readonly coreOverrides?: Partial<Config>) {
     this.states = new LruMap(limit)
   }
 
@@ -132,7 +134,7 @@ export class AcpStateStore {
   stateFor(session: Session): CompressionState {
     const id = session.id
     const existing = this.states.get(id)
-    if (existing !== undefined) return existing
+    if (existing !== undefined) return this.syncNative(session, existing.state, existing.hiddenCount)
     const state = createInitialState()
     const events = sessionEventsOf(session)
     if (events.some((event) => event.type === 'compaction/summary')) {
@@ -140,12 +142,28 @@ export class AcpStateStore {
       state.nextBlockId = nextBlockIdAfter(state.blocks)
       state.nextRunId = nextRunIdAfter(state.blocks)
     }
-    this.states.set(id, state)
-    return state
+    this.states.set(id, { state, hiddenCount: 0 })
+    return this.syncNative(session, state, 0)
+  }
+
+  private syncNative(session: Session, state: CompressionState, hiddenCount: number): CompressionState {
+    const hidden = nativeHiddenSeqs(session)
+    if (hiddenCount === hidden.size) return state
+    // Inactive alone is insufficient: kernel sync can reactivate a historical
+    // block. Keep it only in the durable registry for search and decompress.
+    const covered = new Set(blockRegistry(session)
+      .filter(entry => entry.summarySeq !== null && hidden.has(entry.summarySeq))
+      .map(entry => entry.kernelBlockId))
+    // Reserve the original mN slots before filtering, including on restart.
+    const reserved = assignMessageRefs(fullLogMessages(session), state, defaultConfig(DEFAULT_CONTEXT_WINDOW, this.coreOverrides))
+    const next = { ...reserved, blocks: reserved.blocks.filter(b => !covered.has(b.blockId)) }
+    this.states.set(session.id, { state: next, hiddenCount: hidden.size })
+    return next
   }
 
   set(session: Session, state: CompressionState): void {
-    this.states.set(session.id, state)
+    const hiddenCount = this.states.get(session.id)?.hiddenCount ?? 0
+    this.states.set(session.id, { state, hiddenCount })
   }
 
   delete(session: Session): void {

@@ -195,7 +195,7 @@ export function resolveAcpSettings(input: AcpSettingsInput): AcpSettings {
 
 /** Shared manual-override contract for the schema descriptions shown by settings forms. */
 const MODEL_CONTEXT_LIMIT_DESCRIPTION =
-  'Manual context window in tokens: a positive integer, e.g. 256000. When set, it overrides automatic detection. Output tokens are not reserved automatically — reserve them yourself.'
+  'Manual input ceiling in tokens: a positive integer, e.g. 256000. Auto detection uses the smaller of this ceiling and the model window minus the output reservation. When disabled, reserve output yourself.'
 
 /**
  * The settings schema. Defaults here are the ENGINE defaults (0.70/0.85),

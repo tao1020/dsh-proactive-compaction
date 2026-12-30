@@ -1,61 +1,30 @@
-# 输出预留扣减（window − defaultMaxTokens）
+# ACP 输入预算和原生压缩线
 
-## 问题
+## 先算可用输入，再应用手动上限
 
-插件里的所有用量计算都是「估算 token 数 ÷ 模型原始上下文窗口」
-（`usage = tokenCount / window.limit`）。但每个提供商都会在窗口的**尾部**
-预留适配器每次请求的输出上限（解析后的模型信息里的 `defaultMaxTokens` ——
-调用方未显式指定 maxTokens 时生效的输出上限）。超出 `window − cap` 的输入
-会被拒绝或在中途截断，所以原始窗口并不是会话可持续使用的预算。
+模型窗口要同时容纳输入和输出。窗口为 96,000 个 Token，适配器默认预留 16,384 个 Token 时，输入最多可用 79,616 个 Token。用户设置的 `modelContextLimit` 如果是 80,000，ACP 使用 79,616；如果是 70,000，ACP 使用 70,000，不会再扣一次输出。
 
-## 为什么小窗口模型失真最严重
+`src/index.ts` 的 `windowFor()` 按以下顺序计算预算：
 
-误差是 `cap / window`。96K 窗口 + 16K 上限时约 16.7%：旧的 85% 线（81.6K）
-加上 16K 输出会完全撑爆窗口（97.6K > 96K）；95% 线（91.2K）也超了 11K。
-窗口越小的模型，同样的绝对上限占窗口的比例越大（32K 窗口上 16K 上限就是
-50%），所以小上下文模型失真最严重——它们的 nudge / truncate 线落在提供商
-永远不会接受的区间之外。
+1. 默认优先读 `contextPressure.contextWindow`，其次读最近的 `request/context`。如果 `agent/pre-step` 的 `modelSelection` 指向新模型，跳过旧窗口，直接查询新模型。旧版宿主不提供这个字段时，切换后的第一步可能仍用旧窗口。
+2. `src/window.ts` 的 `probeModelWindow()` 调用一次 `resolveModelInfo`，读取缺失的窗口和输出上限 `defaultMaxTokens`。按提供商和模型缓存结果。`applyReservation()` 只扣除小于窗口的正整数上限。
+3. 如果有手动上限，取手动上限和可用输入预算中较小的值。探测失败或关闭 `autoModelContextLimit` 时，使用手动值，未设置时用 128,000 个 Token。关闭自动探测不会查询模型，但已记录的窗口仍可用于计算原生线。
 
-## 修复（单点缝合）
+`/acp-prune status` 显示预算来源、手动上限和输出预留。压缩工具和手动命令使用 `routeFor()` 取得当前请求的提供商和模型，不把切换前的 `agent.options` 当作已记录的路由。
 
-`src/window.ts` 的 `probeModelWindow()` 只做**一次** `resolveModelInfo` 调用，
-返回 `{ contextWindow, outputReservation }`（`detectContextWindow` 现在是它的
-薄封装）。`src/index.ts` 的 `AcpCompactionEngine.windowFor()` 在唯一一处
-`applyReservation()` 里扣减：
+## 给模型留出压缩时间
 
-- **auto 路径** — 窗口与上限来自同一次探测；探测失败时保留原始 128K 兜底，
-  同时**丢弃上限**（探测没给出任何信息）。
-- **projection 路径** — 窗口来自实时投影（投影 schema 不携带上限）；上限来自
-  同一个按路由缓存的模型探测。路由取会话最后一次 `request/context` 事件
-  （`routeFor()`）。宿主在同一 step 的 `buildRequest` 里才 append 这条事件，所以
-  切换模型后的**首次** `agent/pre-step` 仍读到上一路由——与投影窗口同源、同步
-  滞后一次请求后自愈（同 acp-status-align-design.md 记录的那次滞后）；只有会话
-  还没记录过任何路由时才回退到 `agent.options`。
-- **显式 `modelContextLimit`** — 从不探测、从不扣减：操作者的值就是分母，
-  到此为止。
-- **`autoModelContextLimit: false` / 上限 ≥ 窗口（退化）** — 保持原始行为。
+`src/native-policy.ts` 优先读取智能体预设的压缩服务，再查看全局服务。只有 `auto: false` 表示明确关闭。无法读取策略时，如果已知窗口，就按默认策略估算。策略随智能体和模型变化，不放进路由缓存。
 
-结果携带 `rawLimit` 与 `outputReserved`，因此 `/acp-prune status` 显示
-`context window: 79616 (raw 96000 − 16384 output reservation; auto)`，
-而不是把算术藏起来。
+DSH 的原生线按原始窗口计算：`floor(min(window × thresholdRatio, window − headroomTokens))`。默认比例为 90%，默认留出 32,768 个 Token。窗口为 258,400 时，原生线为 225,632。
 
-## 继承
+`src/config.ts` 将 ACP 紧急线限制在原生线的 90% 以内，向下取整，本例为 203,068。若因此提前，强提醒线最多取新紧急线的 90%，起步线最多取新强提醒线的 90%。更早的设置不变。这个间隔给模型响应提醒的机会，无法阻止宿主在用量突增或切换到小窗口时先执行压缩。
 
-所有下游消费者都已经把 `window.limit` 当 `modelContextLimit` 接收（nudge
-分层经 `agent/pre-step`、`compress` / `acp_status` 的 kernel 配置、truncate、
-growth）——在缝合处扣减一次，所有站点一次性修正，无需逐点改动。
+原生检查点成功替换后，ACP 不再把它覆盖的块及原文当成可压内容。完整日志仍用于保留消息编号、搜索和解压。
 
 ## 验证
 
-`tests/window.test.ts`：单次探测形状（96000 + 16384 一次调用取回）、
-未披露/失败/缺失的探测 → null、auto 路径扣减（96000 − 16384 = 79616，
-带 `rawLimit`/`outputReserved`）、projection 路径扣减 + 上限缓存
-（每条路由一次探测）、无上限 no-op、上限 ≥ 窗口的退化情形、显式值从不
-扣减（也从不探测）。所有既有窗口测试保持原期望（显式值不探测；探测失败的
-`deepEqual` 不变；`autoModelContextLimit: false` 不动）。
-切换路由后上限跟随实时路由（`routeFor()`；宿主在同一 step 的 `buildRequest` 才
-append，故切换后首次 pre-step 滞后一次请求、随后自愈），以及 `liveRoute()` 的
-「全有或全无」守卫（缺一半／空串／null／未记录／宿主抛错一律返回 null 并整条
-回退）。压缩事务写进 `compaction/summary` 的
-`provider`/`model` 同样以实时路由为准：`tests/tools.test.ts`（`compress`）与
-`tests/commands.test.ts`（`/acp-prune compress`）各自钉住这两列。
+- `tests/window.test.ts`：窗口来源、预留、手动上限、无效值和探测失败。
+- `tests/force-compress.test.ts` 和 `tests/nudge-rearm.test.ts`：模型切换首步、紧急豁免、同轮增长和提醒上限。
+- `tests/dashboard.test.ts` 和 `tests/ptc-history.test.ts`：预设策略、离线估算和嵌套调用统计。
+- `tests/native-sync.test.ts`：检查点匹配、重启编号、历史检索和解压。
