@@ -4,7 +4,7 @@
 
 早期 fork 自 [ranxianglei/billion-context](https://github.com/ranxianglei/billion-context)，此后由本仓独立维护。`kernel/` 基于 [acp-kernel](https://github.com/ranxianglei/acp-kernel)，DeepSeek Harness 适配层（`src/`）为原创。
 
-> 当前版本 0.14.0，仍在开发中；DeepSeek Harness 自身也处于公开测试版。请勿用于生产环境，后续版本可能有破坏性变更。
+> 当前版本 0.14.1，仍在开发中；DeepSeek Harness 自身也处于公开测试版。请勿用于生产环境，后续版本可能有破坏性变更。
 
 [English](./README.en.md)
 
@@ -26,7 +26,7 @@ DeepSeek Harness 自带的 `compaction-basic` 在用量到阈值时自动生成�
 需要 Node >= 20。适配 DSH 0.4.0-alpha.1（本机验证可用）；更早的 DSH 线没有在本机验证过，peer 范围只开 `>=0.4.0-alpha.1 <0.5.0-0`。本 fork 的新版本通过 GitHub 标签安装（npm 上的同名包仍由上游发布）；推荐用 bundle，装完不用手工配置：
 
 ```bash
-dsh plugin --profile web add github:tao1020/dsh-proactive-compaction#v0.14.0
+dsh plugin --profile web add github:tao1020/dsh-proactive-compaction#v0.14.1
 ```
 
 这条命令会把包和 [cordis.patch.yml](cordis.patch.yml) 挂进该 profile 的组合层。补丁做两件事：禁用 `compaction-basic`（同一 realm 只能有一个 `ctx.compaction` 后端），以及把本引擎挂到 host 平面——下面四个工具、`/acp-prune` 命令、nudge 和提示词段对该 profile 的所有模式生效。
