@@ -2,41 +2,15 @@
 
 > 执行前先看命令的第一个词和小节标记，分清只读检查与变更操作。构建请用独立副本，不要在 DSH 正在加载的目录中试验。
 
-## 1. 安装包
+## 1. 本地构建和安装
 
 运行需要 Node.js 20 或更高版本。DSH 相关 peer 依赖范围为 `>=0.4.0-alpha.1 <0.5.0-0`，具体依赖见 [package.json](../package.json)。完整测试需要 Node.js 22.15 或更高版本，才能用发布版 JSONL 编解码器验证磁盘读写。
 
-### 普通安装（变更）
+### 在独立副本中构建（变更）
 
-以下命令会给 `web` 配置安装本仓库的 `v0.14.0`。**Git 安装使用 TypeScript，不含原生库，也不需要本地编译。** 要撤销安装，请用 DSH 插件管理器移除该包。npm 上的同名包由上游维护。
+从 `v0.15.0` 起，GitHub 只备份源码和标签。请准备该标签的独立副本，在项目根目录依次执行以下步骤。不要直接把 Git 地址交给 DSH，也不要混用旧版安装包。npm 上的同名包属于上游。
 
-```bash
-dsh plugin --profile web add github:tao1020/dsh-proactive-compaction#v0.14.0
-```
-
-重启 DSH，然后在新会话里运行 `/acp-prune status`。能看见块账本说明插件已挂载，不代表已加载 Rust。插件自带[组合补丁](../cordis.patch.yml)，会禁用同一作用域的 `compaction-basic` 并挂载 ACP，不需要手写组合行。要调整提醒阈值，请用 `/acp-prune config`。
-
-### 可选：试用 Rust 加速
-
-只能使用可信来源的原生库。它与 DSH 在同一进程内运行。插件代码和原生库必须来自同一提交，平台、架构和系统运行库也要与 DSH 使用的 Node.js 匹配。普通 Git 安装不会下载或编译原生库。
-
-**方式 A：使用预编译包。** 在 [GitHub Release](https://github.com/tao1020/dsh-proactive-compaction/releases/tag/v0.14.0) 下载与平台和架构匹配的 `.tgz` 和 `SHA256SUMS`。不带平台名的是普通包。也可从已审核提交的 GitHub Actions 下载 `acp-native-<OS>-<ARCH>` 并解压。校验和只能发现内容变化，不能证明发布者可信。
-
-在下载目录中核对校验和（只读，以下命令适用于 macOS 或装有 `shasum` 的系统）。从 Release 只下载一个包时，确认输出中该文件名后为 `OK`；下例以 macOS arm64 为例：
-
-```bash
-grep '  dsh-proactive-compaction-0\.14\.0-darwin-arm64\.tgz$' SHA256SUMS | shasum -a 256 -c -
-```
-
-如果下载的是完整的 Actions 产物，在解压目录里运行：
-
-```bash
-shasum -a 256 -c SHA256SUMS
-```
-
-校验通过后，将 `.tgz` 解压到新的空目录。使用里面的 `package/` 作为插件根目录，它已包含原生库。不要把单独的 `.node` 文件放到旧版本中。
-
-**方式 B：从含此功能的源码构建（变更）。** 准备独立的仓库副本、Rust 工具链和本机链接器。在副本根目录依次运行以下命令。只有本地构建文件会改变，放弃该副本即可撤销，不会安装到 DSH。
+换机恢复时，配置索引只能帮你找回源码和链接信息。先在恢复的目录中重新构建，再启用插件。构建步骤只改动该副本，不改 DSH 配置。
 
 按锁文件重建副本的 `node_modules/`：
 
@@ -44,23 +18,19 @@ shasum -a 256 -c SHA256SUMS
 npm ci --legacy-peer-deps
 ```
 
-编译并自检本机原生库，写入 `native/`：
+可选：安装 Rust 工具链和本机链接器后，用同一副本编译并自检原生库，写入 `native/`。平台和架构必须与 DSH 的 Node.js 进程一致。跳过此步则使用 TypeScript。
 
 ```bash
 npm run build:native
 ```
 
-重建内核和插件的 `dist/`。不要直接用开发分支里尚未更新的预构建文件：
+重建内核和插件，生成 DSH 需要的 `dist/index.js`：
 
 ```bash
 npm run build
 ```
 
-在临时目录打包、解包，检查加载、缺库回退和许可文件。命令会打印产物目录：
-
-```bash
-npm run verify:native
-```
+### 验证和启用
 
 **检查副本（只读）。** 在可解析宿主依赖的构建目录中运行：
 
@@ -70,7 +40,9 @@ node --input-type=module -e "import { nativeStatus } from './dist/index.js'; con
 
 `engine: 'rust'` 说明这个 Node.js 进程能加载原生库。`typescript` 表示未启用，原因见[内核设计说明](native-core-design.md)。这项检查不能证明另一个正在运行的 DSH 进程也加载了它。
 
-**启用（变更）。** 记下当前安装来源。用 DSH 插件管理器按本地目录链接插件，传入所选插件根目录的绝对路径，确保同一配置只启用一份 ACP，然后重启 DSH。保留该目录。要撤销，按第 6 节恢复。
+**启用（变更）。** 记下旧安装来源并保留旧目录。用 DSH 插件管理器链接新副本根目录的绝对路径，不要选 `dist/`。同一配置只启用一份 ACP。保留链接目录，按管理器提示决定是否重启。回退见第 6 节。
+
+插件自带[组合补丁](../cordis.patch.yml)，会禁用同一作用域的 `compaction-basic` 并挂载 ACP，无须手写组合行。新开会话运行 `/acp-prune status`，能看到块账本说明插件已挂载。用 `/acp-prune config` 调整提醒阈值。
 
 ## 2. 组合行
 
@@ -175,8 +147,9 @@ node --input-type=module -e "import { nativeStatus } from './dist/index.js'; con
 | 3. 压缩闭环 | 在一个较长会话（消息多、上下文超过窗口时），模型按 nudge 或自行调用 `compress({ content: [{ startSeq, endSeq, summary }] })` | 返回 `Compressed N block(s)`；会话上下文明显缩小；`acp_status` 的 COMPRESSED BLOCKS 增加 |
 | 4. 可恢复 | 调用 `decompress({ blockId })`（大块按字符预算分页，用 `offset`/`limit` + 续页提示走完全块） | 返回被压缩范围的原文 |
 | 5. 可搜索 | 调用 `search_context({ query })` | 命中被压缩块内信息 |
-| 6. nudge | 持续对话到出现可压缩堆积。增长路径：某层 pending ≥ 5 万 token 且较上次检测增长 ≥ 2.25 万 token（无百分比下限，中前期就可能触发）；保证线：使用率 ≥ 70%；紧急：≥ 85% | 注入消息提示压缩，带 `seq a..b` 范围表 |
+| 6. 提醒 | 在长会话中观察普通提醒与紧急提醒 | 普通提醒可因预计无法回本而推迟。紧急提醒优先保障空间，仍然保护近期内容。 |
 | 7. 持久性 | 重启后同一会话 | `acp_status` 仍能从日志重建块账本（block ledger 来自 `compaction/summary` 事件） |
+| 8. 局部回报 | 成功压缩后再运行几步，查看“上下文洞察”或 `/acp-prune status` | 显示[局部估算](payback-design.md)或未知。不需要配置密钥，也不查询外部账单。 |
 
 ## 5. 快速自检（不依赖真实模型）
 

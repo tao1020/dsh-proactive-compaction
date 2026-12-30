@@ -427,6 +427,7 @@ export function isExactSurfaceSpan(
 }
 
 export interface CompactionTransactionInput {
+  readonly payback?: AcpBlockLedgerPayload['payback']
   readonly start: number
   readonly end: number
   readonly shadowedSeqs: readonly number[]
@@ -602,6 +603,7 @@ export function runCompactionTransaction(
     // members: the frozen released-v0 reader rejects any non-admitted member and
     // would brick the log on host upgrade (issue #141). See src/block-ledger.ts.
     const ledgerPayload: AcpBlockLedgerPayload = {
+      payback: input.payback,
       tier: input.tier ?? 1,
       ...(input.kernelBlockId === undefined ? {} : { kernelBlockId: input.kernelBlockId }),
       ...(input.topic === undefined ? {} : { topic: input.topic }),

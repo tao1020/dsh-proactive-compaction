@@ -4,7 +4,7 @@ A context-compaction backend for [DeepSeek Harness](https://github.com/deepseek-
 
 Forked early on from [ranxianglei/billion-context](https://github.com/ranxianglei/billion-context) and maintained independently here since. The code in `kernel/` is based on [acp-kernel](https://github.com/ranxianglei/acp-kernel). The DeepSeek Harness adapter layer (`src/`) is original work in this repo.
 
-> Version 0.14.1, still under development; DeepSeek Harness itself is also in public beta. Not for production use — later versions may introduce breaking changes.
+> Version 0.15.0, still under development; DeepSeek Harness itself is also in public beta. Not for production use — later versions may introduce breaking changes.
 
 [中文](./README.md)
 
@@ -23,17 +23,15 @@ The one exception: when the provider explicitly reports that the context window 
 
 ## Install
 
-Requires Node >= 20. Verified on this machine with DSH 0.4.0-alpha.1; earlier DSH lines have not been verified here, and the peer range stays on `>=0.4.0-alpha.1 <0.5.0-0`. New versions of this fork are installed from a GitHub tag (the npm package of the same name is still published by upstream). The bundle needs no manual configuration:
+Requires Node.js 20 or later. Tested locally with DSH 0.4.0-alpha.1 (peer range `>=0.4.0-alpha.1 <0.5.0-0`).
 
-```bash
-dsh plugin --profile web add github:tao1020/dsh-proactive-compaction#v0.14.1
-```
+From `v0.15.0`, this fork stores source and tags only. In a separate checkout, run `npm ci --legacy-peer-deps`, optionally `npm run build:native`, then `npm run build`. Use the DSH plugin manager to link the absolute path of the project root. Keep the directory in place. See the [installation guide](docs/INSTALL.md).
 
 This adds the package and [cordis.patch.yml](cordis.patch.yml) to the profile's composition layer. The patch does two things: it disables `compaction-basic` (a realm can host only one `ctx.compaction` backend), and it mounts this engine on the host plane, so the four tools below, the `/acp-prune` command, nudges, and the prompt section apply to every mode in that profile.
 
 Restart `dsh`, then open a new session and run `/acp-prune status` or have the model call `acp_status`. A block ledger in the output means the engine is mounted.
 
-`dist/` is committed to the repo, so installing from a git source needs no build step. The npm package of the same name is published by upstream; a plain `npm install dsh-proactive-compaction` installs that package without touching the profile, so you need to write the composition lines yourself:
+The npm package of the same name is published by upstream; a plain `npm install dsh-proactive-compaction` installs that package without touching the profile, so you need to write the composition lines yourself:
 
 ```yaml
 - id: compaction-basic
@@ -48,7 +46,7 @@ Install prerequisites, custom composition lines, and verification steps are in [
 
 ### Optional Rust acceleration
 
-Starting with `v0.13.0`, Rust can speed up history searches, selected long-session checks and CJK token estimates without changing compression rules or session formats. **The Git install above runs TypeScript and does not include the addon.** For Rust, use the [release package](https://github.com/tao1020/dsh-proactive-compaction/releases/tag/v0.14.0) for your OS and architecture, or build the plugin and addon from the same commit.
+**Without a locally built addon, ACP uses TypeScript.** Rust can accelerate search, selected long-session checks and CJK token estimates. Build the plugin and addon from the same commit. Do not mix in older binaries.
 
 The default `ACP_NATIVE=auto` falls back to TypeScript if the addon is missing or a call throws. To disable it, set `ACP_NATIVE=off` before restarting the DSH process. See [setup and verification](docs/INSTALL.md) and [measurements and limitations](docs/native-core-design.md).
 
@@ -65,6 +63,8 @@ Four model tools:
 
 The model should submit all consumed, disjoint ranges in one `compress` call. ACP counts only validated ranges, subtracting the size of each framed summary from the content it replaces. If the batch would save fewer than 10,000 tokens, ACP defers it without writing summaries or queuing a retry. For example, two ranges saving 6,841 and 5,237 tokens each fall short separately but save 12,078 together.
 
+Since `v0.15.0`, ordinary reminders weigh the cost of rewriting the cached suffix, prompting and generating summaries. Expected benefit must exceed 1.25 times that cost unless headroom is critical. Combine routine compression with the next task step and skip it when finishing. See [payback estimates](docs/payback-design.md).
+
 After a successful model batch, ACP skips ordinary reminders and defers ordinary compression for five model requests. The sixth request is eligible again. Multiple summaries from one call count as one batch. The cooldown survives turns and restarts. In the same user turn, another normal reminder requires a successful model batch since the last reminder, substantial new growth and the usual cooldown and savings checks.
 
 Emergency reminders bypass the cooldown and savings floor, not content protections. They are capped at three per user turn. Manual commands and overflow recovery are exempt from both batch limits.
@@ -77,6 +77,7 @@ In the web client, open **Context insights** next to **Chat** at the top of a se
 
 - Below the compaction count, the dashboard estimates the tokens and percentage saved compared with an uncompressed context. Net savings sum the size of the replaced content minus retained summaries and quotes. The percentage is net savings divided by (current usage + net savings). Some older records only support summary-text estimates. The dashboard withholds the percentage when required data is missing.
 - Expand “Cost details” for session-wide usage by chat and extra summary requests, plus input and cache changes around the latest compaction. For two requests on the same model and provider with cache data, enter rates per million tokens to compare those two input costs. Rates stay in the open panel. The log contains no bill, so this percentage cannot establish monetary savings for the session.
+- Context insights and `/acp-prune status` also show local net estimates, paid-back batches and unknown batches. Older logs are not retroactively priced. These are not session-wide savings or subscription charges.
 - The header separates the model window, native DSH threshold and ACP input budget. A manual ceiling changes only the ACP budget, never the model window or the native threshold.
 - The current window comes from request records, with the same route's local projection or resolved window as a fallback. The chart uses the window recorded for each request and follows model changes.
 - DSH checks projected usage for the next request. The chart checks the active agent preset before the global policy: a preset may run native compaction even when ACP owns the global service. Default estimates are labeled. No line appears if native compaction is explicitly disabled or the threshold is unavailable.

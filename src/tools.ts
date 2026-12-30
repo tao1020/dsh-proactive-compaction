@@ -48,7 +48,8 @@ import {
   type KernelRangeView,
 } from './region.ts'
 import { allLogMessages, attachmentsOfEvent, buildToolCallIndex, extractEventText, isAgentInstructionsRow, isCheckpointNode, isRealUserTurn, isSkillCatalogRow, surfaceCoreMessages, surfaceEventsOf, toolCallsOf } from './messages.ts'
-import { estimateHostMessage, shadowedTokensViaMeter } from './host-tokens.ts'
+import { estimateHostMessage, mediaPriceViaMeter, shadowedTokensViaMeter } from './host-tokens.ts'
+import { lastReminderTokens, marketFor, stampFor, surfaceCosts, type PaybackStamp } from './payback.ts'
 import { eventAtOf, sessionEventsOf } from './session-events.ts'
 import { logPage } from './tool-economy.ts'
 import { DEFAULT_RESOLVED, type ResolvedPrompts } from './prompts.ts'
@@ -154,11 +155,11 @@ export const compressParameters = {
   // `missing required property "content[0].summary"`, which tells the model
   // exactly which field to add (same pattern as decompress's required
   // blockId / search_context's required query).
-  arguments: { type: 'json', description: 'Tolerated wrapped-arguments form (model-generated); unwrapped in handleCompress. Prefer passing content directly.' },
+  arguments: { type: 'json', description: 'Legacy wrapper; pass content directly.' },
   topic: { type: 'string' as const, description: 'Fallback topic for entries without their own.' },
   content: {
     type: 'array' as const,
-    description: 'One or more ranges to compress, each with startSeq/endSeq boundaries (surface seqs) and a dense summary. Required — pass it directly, not wrapped in an arguments key.',
+    description: 'Required: disjoint ranges with inclusive endpoints and a summary each.',
     items: {
       type: 'object' as const,
       properties: {
@@ -166,14 +167,14 @@ export const compressParameters = {
           required: true,
           oneOf: [
             { type: 'integer' as const, description: 'First surface seq of the range.' },
-            { type: 'string' as const, description: 'Seq as text; a trailing #callId fragment is ignored. A drilldown mN ref ("m00306") or a kernel block id ("b1", as acp_status lists) is also accepted — a block id resolves to that block\'s checkpoint seq, which makes the fold a tier 2/3 distillation.' },
+            { type: 'string' as const, description: 'First seq (ignore #callId), current mN ref, or active bN checkpoint for tier 2/3.' },
           ],
         },
         endSeq: {
           required: true,
           oneOf: [
             { type: 'integer' as const, description: 'Inclusive last surface seq of the range.' },
-            { type: 'string' as const, description: 'Seq as text; a trailing #callId fragment is ignored. Also accepts a drilldown mN ref or a kernel block id ("b3") — for a multi-block condense name the LAST block id (tier 3).' },
+            { type: 'string' as const, description: 'Last seq (ignore #callId), current mN ref or last bN checkpoint.' },
           ],
         },
         summary: { type: 'string' as const, required: true, description: 'Complete technical summary replacing the range; keep paths, decisions, values verbatim. Minimum 50 characters.' },
@@ -189,7 +190,7 @@ export const compressParameters = {
         verifiedReadings: {
           type: 'array' as const,
           items: { type: 'string' as const },
-          description: 'Optional: acceptance readings that are already green before this compression (e.g. "t0-fastpath 8/8", "closedloop 414/414"). Stored structurally on the compaction/summary event and recovered by verifiedReadingsOf, so later steps need not re-run the checks.',
+          description: 'Checks already passed, e.g. "suite 8/8". Persisted with the block to prevent reruns.',
         },
       },
       additionalProperties: false,
@@ -1169,6 +1170,20 @@ async function handleCompress(env: ToolEnvironment, args: CompressArgs, exec: To
     return defer(`estimated net savings ${netTokens} tokens below ${policy.minNetTokens} for the whole batch`)
   }
 
+  // Snapshot at execution, before the first replacement. This is a forecast
+  // for the validated batch, not a bill or a claim that a reminder caused it.
+  const route = routeFor(agent)
+  const events = sessionEventsOf(session)
+  const market = marketFor(events, route, tokenCount, window.limit, window.nativeThreshold)
+  const media = mediaPriceViaMeter(session, agent.ctx)
+  const costs = surfaceCosts(session, seq => media.get(seq) ?? 0)
+  let stamp: PaybackStamp | undefined = stampFor(market, {
+    net: netTokens,
+    suffix: writes.reduce((max, w) => Math.max(max, costs.get(w.range.start) ?? 0), 0),
+    summary: writes.reduce((total, w) => total + defaultCountTokens(w.range.summary), 0),
+    reminder: lastReminderTokens(events),
+  }, config, !!turn.nudge?.breakdown.emergencyOverride)
+
   env.store.set(session, applied.state)
   for (const { range, block, shadowed, shadowedTokens, summary } of writes) {
     const { start, end } = range
@@ -1183,7 +1198,7 @@ async function handleCompress(env: ToolEnvironment, args: CompressArgs, exec: To
     // Provenance follows the LIVE route, not `agent.options`: after a mid-session
     // model switch the latter is a stale snapshot (the PREVIOUS route), so the
     // summary node would be stamped with a route the summary did not come from.
-    const { provider, model } = routeFor(agent)
+    const { provider, model } = route
     const { compactionId } = runCompactionTransaction(session, {
       start,
       end,
@@ -1194,6 +1209,7 @@ async function handleCompress(env: ToolEnvironment, args: CompressArgs, exec: To
       model,
       tier,
       kernelBlockId: block.blockId,
+      payback: stamp,
       ...(range.topic === undefined ? {} : { topic: range.topic }),
       ...(parentBlockIds.length === 0 ? {} : { parentBlockIds }),
       // Record the kernel block's raw coverage so a restarted engine
@@ -1205,6 +1221,7 @@ async function handleCompress(env: ToolEnvironment, args: CompressArgs, exec: To
       ...(range.verifiedReadings === undefined ? {} : { verifiedReadings: range.verifiedReadings }),
     })
     // Only hide landed calls. A PTC child has no separate result on the surface.
+    stamp = undefined
     if (!exec.parent) env.compressCallIdsToHide?.add(exec.callId)
     const adjusted = start !== range.startSeq || end !== range.endSeq
     // Always report the tier, even tier 1: a silently-downgraded distill
@@ -1248,9 +1265,9 @@ async function handleCompress(env: ToolEnvironment, args: CompressArgs, exec: To
 }
 
 const decompressParameters = {
-  blockId: { type: 'string' as const, required: true, description: 'Block id: the kernel block ref `bN` shown by acp_status (e.g. b1), or a compaction id / prefix from search_context.' },
-  offset: { type: 'integer' as const, description: 'Start position in the block\'s message list (default 0). Blocks are paged by size — each page stays under the host tool-result trim budget (up to 100 messages) — so follow the continue hint in the result to walk the rest.' },
-  limit: { type: 'integer' as const, description: 'Messages per page (default 100; values above 100 are capped to 100). Pages are also bounded by a character budget, so long messages return fewer than this per call.' },
+  blockId: { type: 'string' as const, required: true, description: 'bN from acp_status or compaction ID/prefix from search_context.' },
+  offset: { type: 'integer' as const, description: 'First message index (default 0); follow the continue hint.' },
+  limit: { type: 'integer' as const, description: 'Messages per page (default/max 100). Size limits can shorten pages.' },
 } as const
 
 interface DecompressArgs {

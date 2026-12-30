@@ -1,14 +1,16 @@
 # dsh-proactive-compaction
 
-> **Fork** — [tao1020/dsh-proactive-compaction](https://github.com/tao1020/dsh-proactive-compaction) publishes installable builds on [GitHub Releases](https://github.com/tao1020/dsh-proactive-compaction/releases). The npm package is maintained by [JiewiW/dsh-proactive-compaction](https://github.com/JiewiW/dsh-proactive-compaction).
+> **Fork** — [tao1020/dsh-proactive-compaction](https://github.com/tao1020/dsh-proactive-compaction) stores source and tags only from v0.15.0. [Build locally and link the checkout](INSTALL.md). The npm package belongs to [upstream](https://github.com/JiewiW/dsh-proactive-compaction).
 
-> **⚠️ Beta notice** — this project (v0.14.0) and the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) are both in **public beta**: do not use in engineering / production environments.
+> **⚠️ Beta notice** — this project (v0.15.0) and the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) are both in **public beta**: do not use in engineering / production environments.
 
 **Model-driven context management (Active Context Pruning / ACP) for the DeepSeek Harness.** The model decides *when* and *what* to compress — not a hard limit. Its design derives from [billion-context-pi](https://github.com/ranxianglei/billion-context-pi) (by [ranxianglei](https://github.com/ranxianglei), MIT). The core is based on [acp-kernel](https://github.com/ranxianglei/acp-kernel) and maintained here. [Optional Rust acceleration](native-core-design.md) is available for search and long sessions.
 
 ## 📚 Documentation
 
 **[→ Documentation Index](README.md)** — installation guide, porting analysis, verification report (incl. the v0.1.1 long-session battle report), and video production guide.
+
+[Compression payback](payback-design.md) explains when reminders are deferred and how to interpret the estimates.
 
 ## 🎬 Video — ACP 原理与哲学
 
@@ -22,5 +24,5 @@
 
 - **Repository**: [github.com/tao1020/dsh-proactive-compaction](https://github.com/tao1020/dsh-proactive-compaction)
 - **npm**: [dsh-proactive-compaction (upstream)](https://www.npmjs.com/package/dsh-proactive-compaction)
-- **Releases**: [GitHub Releases](https://github.com/tao1020/dsh-proactive-compaction/releases)（全量历史、变更记录与致谢）
+- **Source tags**: [Git tags](https://github.com/tao1020/dsh-proactive-compaction/tags)
 - **Upstream**: [billion-context-pi](https://github.com/ranxianglei/billion-context-pi) · [acp-kernel](https://github.com/ranxianglei/acp-kernel) · [opencode-acp](https://github.com/ranxianglei/opencode-acp) · [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)

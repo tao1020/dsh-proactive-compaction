@@ -41,11 +41,9 @@ ACP 只把能从输入重新计算的部分交给 Rust。DSH 仍用 TypeScript �
 
 `nativeStatus()` 报告当前模块能否使用 Rust，不表示每个请求都用了 Rust。`typescript` 对应的原因有 `disabled`（主动关闭）、`unavailable`（无法加载）、`incompatible`（自检失败）和 `runtime`（运行异常）。切换设置后要重启进程。回退只处理可捕获的错误，不能从进程崩溃或内存耗尽中恢复。
 
-## macOS 发布前验证
+## 本机验证
 
-PR 和发布构建在 Intel Mac 上实测 x64，每日检查在 Apple Silicon 上实测 ARM64。Intel Mac 另行交叉编译的 `acp-cross-darwin-arm64` 只含待验证的库和校验、许可文件，不是安装包。架构和签名检查不能替代加载测试。
-
-发布 ARM64 包前，在 Apple Silicon 上用同一提交的干净副本和 ARM64 版 Node.js 22 核对校验和。把交叉编译的库放入副本的 `native/`，不要再执行 `build:native` 覆盖它。构建插件后，以 `ACP_NATIVE=required` 跑全量测试和 `npm run verify:native`。只有包内原生库与下载的库逐字节一致、公共文件与普通包一致，且以上检查均通过，才能发布。
+用与 DSH 进程架构一致的 Node.js，在独立副本中按[安装指南](INSTALL.md)构建插件和原生库。分别设置 `ACP_NATIVE=off` 和 `ACP_NATIVE=required` 运行全量测试，确认两条路径都可用。最后在该副本内检查 `nativeStatus()`。不要把另一台机器或旧版本的原生库复制过来。
 
 ## 本机测量结果
 
@@ -93,4 +91,4 @@ PR 和发布构建在 Intel Mac 上实测 x64，每日检查在 Apple Silicon �
 npm run bench:native -- /path/to/built-baseline
 ```
 
-不提供路径时只比较当前代码开启和关闭 Rust 的差异。[基准脚本](../scripts/bench-native.mjs)核对每组输出的校验值及原生函数调用次数。它不读取真实会话，也不计入模型响应、磁盘读写或网络耗时。CI 单独验证无库安装和带库的实际 npm 压缩包，不用单机耗时作通过条件。
+不提供路径时只比较当前代码开启和关闭 Rust 的差异。[基准脚本](../scripts/bench-native.mjs)核对每组输出的校验值及原生函数调用次数。它不读取真实会话，也不计入模型响应、磁盘读写或网络耗时。单机耗时仅供参考。

@@ -40,6 +40,7 @@ import { defaultConfig } from 'acp-kernel'
 import { routeFor, windowSourceLabel } from './window.ts'
 import { PRESETS } from './presets.ts'
 import { formatCostLines, sessionCostStats } from './cost.ts'
+import { paybackLine } from './payback-ledger.ts'
 
 async function statusText(env: ToolEnvironment, agent: Agent): Promise<string> {
   const session = agent.session
@@ -70,6 +71,7 @@ async function statusText(env: ToolEnvironment, agent: Agent): Promise<string> {
     windowLine,
   ]
   lines.push(...formatCostLines(sessionCostStats(events)))
+  lines.push(...paybackLine(events))
   // Name the active preset (if any) with the thresholds it resolved to: the whole
   // point of a preset is that the user sees at a glance which tier is in effect.
   const { minContextLimitPct: min, maxContextLimitPct: max, emergencyThresholdPct: emergency } = config.nudge

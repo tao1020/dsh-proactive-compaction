@@ -302,3 +302,12 @@ test('cost details compare the correct two inputs in a sliced chart and guard ra
   assert.doesNotMatch(await view({ cacheWrite: 100, tokens: 111265 }), /34\.1%/)
   assert.doesNotMatch(await view({ inputMissing: true }), /34\.1%|输入费用试算|59,501/)
 })
+
+test('local payback keeps unknown batches out of the denominator and shows losses', async () => {
+  const html = renderTree(await loadTab().snapshot({
+    id: 'session-test', available: true, limits: { modelWindow: 258400 },
+    stats: { foldCount: 4, payback: { batches: 4, measured: 3, recovered: 1, localUsd: -0.02, lastBreakEven: 12 } },
+    history: [], timeline: [{ seq: 2, tokens: 120000 }],
+  }), [])
+  assert.match(html, /局部净收益估算 USD -0[.]0200.*已回本 1[/]3 批.*未知 1 批.*12 次请求.*不是账单/)
+})

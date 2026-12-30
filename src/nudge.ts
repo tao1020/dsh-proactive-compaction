@@ -22,6 +22,8 @@ import {
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { AcpStateStore } from './state.ts'
+import { forecast, marketFor, paybackBatch, rates, surfaceCosts, type Route } from './payback.ts'
+import { routeFor } from './window.ts'
 import { activeCodeSeqs } from './active-code.ts'
 import { allLogMessages, extractEventText, isCheckpointNode, sourcePluginOf, surfaceCoreMessages, surfaceEventsOf, withSummaryFramePrefix } from './messages.ts'
 import {
@@ -54,6 +56,8 @@ import { DEFAULT_RESOLVED, renderTemplate, type ResolvedPrompts } from './prompt
 
 /** Kernel inputs the nudge path shares with the compress tool. */
 export interface NudgeEnvironment extends KernelConfigInput {
+  readonly route?: Route
+  readonly forceNormal?: boolean
   readonly modelBatch?: ModelBatchPolicy
   readonly kernel: CompressionCore
   readonly store: AcpStateStore
@@ -301,7 +305,7 @@ const repeatPrompts: ResolvedPrompts = {
   rangeTable: {
     ...DEFAULT_RESOLVED.rangeTable,
     line: '{startRef}..{endRef} ~{tokens} tokens{media}{composition}{source}',
-    footer: 'Batch ALL consumed disjoint rows in ONE call: compress({content:[{startSeq,endSeq,summary}]}). Copy mN endpoints exactly; refresh stale refs with acp_status. Never calculate endpoints.',
+    footer: 'Batch ALL consumed disjoint rows in ONE call: compress({content:[{startSeq,endSeq,summary}]}). Copy mN endpoints exactly; never calculate them. Use acp_status only for missing/stale refs, never as a preflight.',
   },
 }
 
@@ -421,6 +425,14 @@ export function buildNudge(
       const bd = decision.breakdown
       if (bd.emergencyOverride) return true
       const policy = env.modelBatch
+      const route = env.route ?? (agent.options && routeFor(agent))
+      const market = policy && !env.forceNormal && route?.model && route.provider
+        ? marketFor(events, route, tokenCount, env.modelContextLimit, env.nativeThreshold) : null
+      const priced = market && rates(market.route, tokenCount)
+      // Unknown tariffs never borrow another provider’s rate. Preserve explicit
+      // force mode and strong pressure, otherwise wait for better evidence.
+      const pressure = bd.overLimit || bd.escalationBand
+      if (market && !priced && !pressure) return false
       if (repeat) {
         // Pressure can stay high even after a fold. Require new growth AND a
         // durable replacement since the last reminder, not just a kernel reset.
@@ -446,9 +458,14 @@ export function buildNudge(
         // One replacement for the whole group. Use the per-source soft targets
         // in TIER2_DISTILL_RULES (50–150) and TIER3_CONDENSE_RULES (~40).
         const budget = targets.length * (decision.tier === 2 ? 100 : 40)
-        return shadowedHostTokens(session, targets) - budget - CHECKPOINT_OVERHEAD >= policy.minNetTokens
+        const net = shadowedHostTokens(session, targets) - budget - CHECKPOINT_OVERHEAD
+        if (net < policy.minNetTokens) return false
+        if (!priced || !market) return true
+        const costs = surfaceCosts(session, mediaPriceOf)
+        const suffix = targets.reduce((max, seq) => Math.max(max, costs.get(seq) ?? 0), 0)
+        prepared = render(decision, live, defaults)
+        return forecast(market, { net, suffix, summary: budget, reminder: defaultCountTokens(prepared) }).accept
       }
-      const pressure = bd.overLimit || bd.escalationBand
       if (pressure && !policy) return true
       const view = kernelRangeViewOf(decision, live)
       const rows = buildCompressibleSeqRanges(session, view, { mediaPriceOf, activeCode: activeCodeSeqs(surfaceEvents) })
@@ -458,18 +475,40 @@ export function buildNudge(
       const prompts = brief ? repeatPrompts : defaults
       // Gross mass is not savings. Charge the prompt and estimated summaries.
       const floor = pressure ? 0 : bd.minPressureBenefit ?? 0
-      const batch = cacheFriendlyBatch(rows, floor)
-      if (!batch.length) return false
-      const spans = batch.map(row => shadowedSeqsOf(session, row.start, row.end))
-      const budgets = batch.map((row, i) => rowBudget(session, row, spans[i]!))
-      const budget = budgets.reduce((sum, cost) => sum + cost, 0)
-      if (policy) {
-        // Use dashboard units for the visible spans; body budgets are only
-        // estimates. The tool prices the actual framed summaries before writing.
-        const savings = shadowedHostTokens(session, spans.flat()) - budget - CHECKPOINT_OVERHEAD * batch.length
-        if (savings < policy.minNetTokens) return false
+      const costs = priced ? surfaceCosts(session, mediaPriceOf) : null
+      let batch: SeqCompressibleRange[]
+      let budgets: number[]
+      if (priced && market && policy) {
+        const suffix = costs!
+        const positions = new Map<number, number>(session.surface.nodes.map((seq, i) => [seq, i]))
+        const offers = rows.map(row => {
+          const from = positions.get(row.start)!
+          const to = positions.get(row.end)!
+          const span = session.surface.nodes.slice(from, to + 1)
+          const summary = standard ? rowBudget(session, row, span) : Math.ceil(row.tokens / 4)
+          return { row, from, to, suffix: suffix.get(row.start)!, summary,
+            net: shadowedHostTokens(session, span) - summary - CHECKPOINT_OVERHEAD }
+        })
+        const overhead = defaultCountTokens(render(decision, live, prompts, '')) + 400
+        const chosen = paybackBatch(offers, market, Math.max(policy.minNetTokens, floor), overhead)
+        batch = chosen.map(item => item.row)
+        budgets = chosen.map(item => item.summary)
+      } else {
+        batch = cacheFriendlyBatch(rows, floor)
+        budgets = batch.map(row => rowBudget(session, row, shadowedSeqsOf(session, row.start, row.end)))
       }
+      if (!batch.length) return false
+      const budget = budgets.reduce((sum, cost) => sum + cost, 0)
       prepared = render(decision, live, prompts, renderRanges(session, view, prompts, batch, standard ? budgets : undefined))
+      if (policy) {
+        const spans = batch.flatMap(row => shadowedSeqsOf(session, row.start, row.end))
+        const net = shadowedHostTokens(session, spans) - budget - CHECKPOINT_OVERHEAD * batch.length
+        if (net < policy.minNetTokens) return false
+        if (priced && market) {
+          const suffix = costs!.get(batch[0]!.start)!
+          if (!forecast(market, { net, suffix, summary: budget, reminder: defaultCountTokens(prepared) }).accept) return false
+        }
+      }
       const gross = batch.reduce((sum, row) => sum + row.tokens, 0)
       bd.offeredT1 = gross
       const summaries = standard ? budget : gross * 0.25

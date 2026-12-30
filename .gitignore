@@ -15,9 +15,9 @@ docs/video-script.md
 .npm-cache/
 /kernel/native/target/
 /native/*.node
+/dist/
 
-# pnpm-lock.yaml is a local artifact — this repo tracks package-lock.json and
-# CI installs with `npm ci --legacy-peer-deps`; a pnpm lock is never committed.
+# Use npm ci --legacy-peer-deps with the tracked package-lock.json.
 pnpm-lock.yaml
 
 # Local-only working artifacts (never push)

@@ -136,6 +136,7 @@ window.__ModuleLoader__.load({
       dashFallback: '默认预算，非模型窗口',
       dashUsed: '占 ACP 预算的 {pct}',
       dashSavedNote: '活跃块已回收',
+      dashPayback: 'ACP 局部净收益估算 {usd} · 已回本 {paid}/{n} 批 · 未知 {unknown} 批 · 最近预计需 {need} 次请求。只统计到下次压缩、换模型或触及上限。这不是账单或整场节省。',
       dashCacheNote: '均值 {avg}',
       dashWindowNote: '原始 {raw} · 预留输出 {reserved}',
       dashChartTitle: '上下文趋势',
@@ -383,6 +384,7 @@ window.__ModuleLoader__.load({
       dashFallback: 'Default budget, not the model window',
       dashUsed: '{pct} of ACP budget',
       dashSavedNote: 'Active blocks reclaimed',
+      dashPayback: 'ACP local net estimate {usd} · {paid}/{n} paid back · {unknown} unknown · last forecast: {need} requests. Stops at next fold, model change or limit. Not a bill or whole-session savings.',
       dashCacheNote: 'Avg {avg}',
       dashWindowNote: 'raw {raw} · output reserved {reserved}',
       dashChartTitle: 'Context trend',
@@ -2000,6 +2002,7 @@ window.__ModuleLoader__.load({
       const h = React.createElement
       const [expanded, setExpanded] = React.useState(false)
       const savings = acpSavingsView(sess)
+      const roi = sess.stats?.payback
       const { delta, missing, current, baseline, pct } = savings
       const increased = delta < 0
       const available = pct != null && Number.isFinite(pct)
@@ -2027,6 +2030,11 @@ window.__ModuleLoader__.load({
             onClick: () => setExpanded(!expanded) }, t('dashBilling'),
             h('svg', { width: 13, height: 13, viewBox: '0 0 16 16', 'aria-hidden': true, fill: 'none', stroke: 'currentColor' },
               h('path', { d: 'M3 6l5 5 5-5', strokeWidth: 1.7 })))),
+        roi?.batches > 0 && h('div', { className: 'acp-sub' }, t('dashPayback')
+          .replace('{usd}', roi.localUsd == null ? '—' : 'USD ' + roi.localUsd.toFixed(4))
+          .replace('{paid}', acpExact(roi.recovered)).replace('{n}', acpExact(roi.measured))
+          .replace('{unknown}', acpExact(roi.batches - roi.measured))
+          .replace('{need}', acpExact(roi.lastBreakEven))),
         expanded && acpBillingDetails(sess, savings, t))
     }
 
