@@ -48,6 +48,8 @@ export interface KernelConfigInput {
     readonly nudgeMaxContextLimitPct?: number;
     /** Emergency nudge threshold (bypasses per-turn dedup; capped at 3 injections per user turn — issue #108). Kernel default: 0.95. */
     readonly nudgeEmergencyThresholdPct?: number;
+    /** Follow the native threshold exactly when available; otherwise use the configured percentage. */
+    readonly alignEmergencyToNative?: boolean;
     /** Any other acp-kernel Config override (the billion-context-pi escape hatch). */
     readonly coreOverrides?: Partial<Config>;
 }

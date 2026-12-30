@@ -168,6 +168,7 @@ export declare const AcpSettingsSchema: z<Schemastery.ObjectS<NoInfer<{
  * exists from the 0.2.0 line's schemastery onward (see the helper).
  */
 export declare const AcpPluginConfigSchema: z<Schemastery.ObjectS<NoInfer<{
+    alignEmergencyToNative: z<boolean, boolean, "defined">;
     modelContextLimit: z<number, number, "plain">;
     autoModelContextLimit: z<boolean, boolean, "plain">;
     nudgeMinContextLimitPct: z<number, number, "plain">;
@@ -178,6 +179,7 @@ export declare const AcpPluginConfigSchema: z<Schemastery.ObjectS<NoInfer<{
     acpStatusProtectFlags: z<boolean, boolean, "plain">;
     acpStatusCompressibleOnly: z<boolean, boolean, "plain">;
 }>>, Schemastery.ObjectT<NoInfer<{
+    alignEmergencyToNative: z<boolean, boolean, "defined">;
     modelContextLimit: z<number, number, "plain">;
     autoModelContextLimit: z<boolean, boolean, "plain">;
     nudgeMinContextLimitPct: z<number, number, "plain">;

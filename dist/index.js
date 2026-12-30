@@ -11334,6 +11334,14 @@ function kernelConfigFor(input) {
   const base = config.bandBaseLimit ?? config.modelContextLimit;
   if (input.nativeThreshold && base > 0) {
     const nudge = config.nudge;
+    if (input.alignEmergencyToNative === true && input.nativeThreshold <= base) {
+      nudge.emergencyThresholdPct = input.nativeThreshold / base;
+      if (nudge.maxContextLimitPct >= nudge.emergencyThresholdPct) {
+        nudge.maxContextLimitPct = nudge.emergencyThresholdPct * 0.9;
+        nudge.minContextLimitPct = Math.min(nudge.minContextLimitPct, nudge.maxContextLimitPct * 0.9);
+      }
+      return config;
+    }
     const ceiling = Math.floor(input.nativeThreshold * 0.9) / base;
     if (ceiling < nudge.emergencyThresholdPct) {
       nudge.emergencyThresholdPct = ceiling;
@@ -13001,6 +13009,7 @@ function markVolatile(schema) {
   return typeof capable.volatile === "function" ? capable.volatile.call(schema) : schema;
 }
 var AcpPluginConfigSchema = z.object({
+  alignEmergencyToNative: z.boolean().default(false),
   modelContextLimit: markVolatile(z.number().step(1).min(1).description(MODEL_CONTEXT_LIMIT_DESCRIPTION)),
   autoModelContextLimit: markVolatile(z.boolean()),
   nudgeMinContextLimitPct: markVolatile(z.number().min(0).max(1)),
@@ -14453,6 +14462,7 @@ var AcpCompactionEngine = class extends CompactionEngine {
       get nudgeEmergencyThresholdPct() {
         return engine.readSettingsSource().nudgeEmergencyThresholdPct;
       },
+      alignEmergencyToNative: this.config.alignEmergencyToNative,
       coreOverrides: this.config.coreOverrides,
       // Display-only: which named preset produced the thresholds above (if any),
       // so /acp-prune status can name it. The resolved pct values above are what the

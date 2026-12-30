@@ -99,6 +99,8 @@ export interface AcpConfig {
      * The engine default is 0.85, capped at 90% of a known native line.
      */
     readonly nudgeEmergencyThresholdPct?: number;
+    /** Follow the native threshold exactly when available; otherwise use the configured percentage. */
+    readonly alignEmergencyToNative?: boolean;
     /**
      * Named bundle for the three nudge thresholds — how eagerly the model is
      * asked to compress, in one word. One of 'preserve' | 'relaxed' | 'balanced'
@@ -221,6 +223,7 @@ export declare class AcpCompactionEngine extends CompactionEngine {
      * default-free).
      */
     static readonly Config: import("@deepseek-ai/schemastery").default<Schemastery.ObjectS<NoInfer<{
+        alignEmergencyToNative: import("@deepseek-ai/schemastery").default<boolean, boolean, "defined">;
         modelContextLimit: import("@deepseek-ai/schemastery").default<number, number, "plain">;
         autoModelContextLimit: import("@deepseek-ai/schemastery").default<boolean, boolean, "plain">;
         nudgeMinContextLimitPct: import("@deepseek-ai/schemastery").default<number, number, "plain">;
@@ -231,6 +234,7 @@ export declare class AcpCompactionEngine extends CompactionEngine {
         acpStatusProtectFlags: import("@deepseek-ai/schemastery").default<boolean, boolean, "plain">;
         acpStatusCompressibleOnly: import("@deepseek-ai/schemastery").default<boolean, boolean, "plain">;
     }>>, Schemastery.ObjectT<NoInfer<{
+        alignEmergencyToNative: import("@deepseek-ai/schemastery").default<boolean, boolean, "defined">;
         modelContextLimit: import("@deepseek-ai/schemastery").default<number, number, "plain">;
         autoModelContextLimit: import("@deepseek-ai/schemastery").default<boolean, boolean, "plain">;
         nudgeMinContextLimitPct: import("@deepseek-ai/schemastery").default<number, number, "plain">;
