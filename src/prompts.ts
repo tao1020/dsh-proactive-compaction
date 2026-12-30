@@ -184,18 +184,10 @@ export function renderSystemPrompt(prompts: ResolvedPrompts): string {
   })
 }
 
-/**
- * 默认模板 —— 与 v4 之前的硬编码文案逐字节一致
- * (回归锚点见 tests/prompts.test.ts 的硬编码字面量快照)。
- */
+/** Compact defaults; custom system placeholders still expand to the full kernel texts. */
 export const DEFAULT_PROMPTS: ResolvedPrompts = {
   nudge: {
-    // v0.2.29：默认文案从 advisory（"efficiency nudge / not an overflow warning"）
-    // 改为 imperative。理由：软文案被模型系统性忽视，上下文积累到触发宿主原生
-    // 强制压缩，反而静默丢失信息。{pct} 占位符仍可用作自定义。
-    // B6（2026-09-08）：philosophy 段仍移出 nudge（已住系统提示与工具描述），
-    // 每拍复读同一份 6 KB 文本=重复计费。
-    normal: 'COMPRESSION REQUIRED — context usage is at {pct}%. Compress consumed ranges NOW, in this step, before doing anything else. This is NOT optional and NOT merely advisory: deferring compression is what causes a forced native compaction that silently loses information. If no range is consumed enough to compress, state that explicitly in your next message.',
+    normal: 'COMPRESSION REQUIRED only for a worthwhile consumed batch — context usage is at {pct}%. Use these refs directly alongside your next task step. Skip routine compression if finishing, still using the material or below policy limits. Honor explicit user requests and urgent instructions.',
     emergency: '⚠️ CRITICAL CONTEXT PRESSURE — usage is at {pct}%. STOP what you are doing and compress consumed ranges IMMEDIATELY. This is the last safe window before the native forced compaction; further delay will lose information. Do not start new work until compression is done.',
     guidance: HOW_TO_COMPRESS_RULES,
     // 蒸馏边界必须是稳定块 ID：旧版把 checkpoint 的数字 seq 填进 compress，
@@ -212,53 +204,36 @@ export const DEFAULT_PROMPTS: ResolvedPrompts = {
     title: 'Compressible ranges ({count}, oldest first; copy the mN endpoints as-is — direction-safe):',
     line: '  - {startRef}..{endRef} (seq {start}..{end}) — {count} messages, ~{tokens} tokens [tool {toolPct}% | text {textPct}%]{media}{composition}{source}',
     footer: 'Compress with: compress({ content: [{ startSeq: "<startRef>", endSeq: "<endRef>", summary }] }) — pass the mN endpoints VERBATIM as startSeq/endSeq; they are auto-mapped to the live surface seq and are direction-safe. Content is an array: batch multiple unrelated segments in one call, each entry its own block. Keep ranges disjoint. NEVER compute an endpoint from a seq number (e.g. protected-seq + 1): surface seqs are locally non-monotonic, so numeric arithmetic produces a reversed span.\n'
-      + 'Snapshot taken at nudge time: the mN refs go stale once the surface moves (a later compress shadows them), so re-run acp_status for fresh refs before compressing.\n'
+      + 'Use these mN refs directly. Only if missing or stale and still needed, refresh via acp_status; never poll.\n'
       + 'Before you compress any row above, confirm it is truly consumed — if a span still holds live task state (where you are in the task / open TODOs, paths already ruled out, artifacts already done and where they live), carry that state into your summary or keep the span live. Compressing an in-progress span without carrying its state forces a full re-run afterward.',
   },
   tools: {
-    compress: 'Replace older conversation ranges with dense summaries you write. Each message seq is a surface reference. Single range: compress({ content: [{ startSeq, endSeq, summary }] }). Combine ALL consumed ranges in ONE call, with one entry per disjoint range. Outside emergencies, save at least 10,000 net tokens per batch and leave 5 model requests between batches. If deferred, continue the task instead of retrying. Never compress content the current step is actively using. Compress boundaries are SURFACE SEQS (acp_status Surface: row, latest nudge table) — NOT the block refs (bN, e.g. b1) that acp_status COMPRESSED BLOCKS shows, which are for decompress only. Drilldown mN refs (e.g. m00306) are ALSO accepted as startSeq/endSeq — they are auto-mapped to the live surface seq; an unknown mN (never assigned on the current surface) fails with guidance. Seq refs must come from the CURRENT surface (acp_status or the latest nudge): a span whose edges were shadowed by an earlier compress is auto-remapped to its still-live content, a fully compressed span is reported as already compressed, and invented/other-session seqs fail with guidance. Good compression moments: stage or subtask completion whose details you have fully consumed and will not re-check, strategy switches, intermediate milestones, and wrapping up failed exploration — when the details are consumed and no longer critical for the task ahead. Before compressing, ask: will I need to re-verify any detail from this range in this task? If yes, keep it live. When you write a summary, turn dead-end exploration into a conclusion (what was tried, why it failed, the next step) — not a blow-by-blow; and keep the summary the ONLY record: self-contained, so a later reader (or you, after decompress) can continue without the original. Optional verifiedReadings: string[] per content entry records acceptance readings that are already green (e.g. "t0-fastpath 8/8") — stored structurally on the compaction event so later steps need not re-run them.',
-    decompress: 'Recover the original content of a compressed block by its blockId — the kernel block ref `bN` shown by acp_status (e.g. b1), or a compaction id from search_context (read-only; does not unshadow the range). Large blocks are paged so each page stays under the host tool-result trim budget (up to 100 messages per call): pass offset/limit to walk them and follow the continue hint in the result.',
-    searchContext: 'Search inside compressed blocks (summaries and original content) for information the model no longer sees in context. When a summary lacks a detail you need (exact values, error strings, decisions, verbatim code), SEARCH the compressed blocks FIRST — never guess or reconstruct from memory: search_context(query) locates the right block, then decompress only that block to recover the original.',
-    acpStatus: 'Context status: overview of the current context — CONTEXT BREAKDOWN (tool/text/summaries token shares of the visible total), COMPRESSED BLOCKS ledger, and the nudge decision. No args = overview. Percentages are shares of the visible content, not the context window. Note: the block refs in COMPRESSED BLOCKS (bN, e.g. b1) are for decompress; compress uses the Surface: seq range, not bN. Drilldown: pass scope:"compressed" for a per-block list, or scope:"uncompressed" with view:"messages" (every visible message) / view:"ranges" (merged ranges); tool filters to one tool name, sort reorders (size/time/tool; age for compressed), limit caps rows (default 30). Drilldown row refs are kernel ids (mN) — feed them straight to compress as startSeq/endSeq (auto-mapped to the live surface seq); bN is for decompress, Surface: seqs also work in compress.',
+    compress: 'Replace consumed ranges with dense summaries: compress({ content: [{ startSeq, endSeq, summary }] }). Combine ALL consumed ranges in ONE call, one entry per disjoint range. Copy current nudge mN refs or surface seqs; bN only for active checkpoint distillation. Outside emergencies, save at least 10,000 net tokens per batch and leave 5 model requests between batches. If deferred, continue the task instead of retrying. Never compress active work. Good compression moments: stage or subtask completion whose details you have fully consumed and will not re-check, strategy switches, intermediate milestones, and wrapping up failed exploration. Before compressing, ask: will I need to re-verify any detail from this range in this task? If yes, keep it live. Turn dead ends into conclusions: what failed, why, next step. Summary = ONLY record; make it self-contained. Optional verifiedReadings: string[] per entry records already green checks to avoid reruns.',
+    decompress: 'Read originals without unshadowing. blockId: bN from acp_status or compaction ID from search_context. Follow the continue hint with offset/limit (up to 100 messages per page).',
+    searchContext: 'Missing exact values, error strings, decisions, verbatim code? SEARCH the compressed blocks FIRST — never guess or reconstruct from memory. Search summaries and originals by query, then decompress only that block to recover the original.',
+    acpStatus: 'Do not poll. Use nudge refs directly. For diagnostics or missing/stale refs: no args = visible token shares (not window %), block ledger and nudge decision. scope: compressed (bN blocks) or uncompressed (mN messages/ranges via view). Filter by tool, sort or limit (default 30).',
   },
   systemPromptTemplate: `Active Context Pruning — model-driven context management
 
-YOU decide whether and when to compress context. The nudge is an efficiency notification: when you see one, consider which ranges you have genuinely consumed and could summarise to keep working context lean.
+Compression Philosophy: All compression serves the primary task. Use needed tools; compress by need, not percentage.
+WHEN TO COMPRESS: Normally wait for a nudge. No proactive small batches or acp_status polling. Combine compression with your next task step; skip routine compression when finishing. Honor explicit user requests and forced instructions; under critical pressure stop other work and immediately compress consumed ranges.
+A task phase has ended? Fold only spent material: extracted agent results, logs, repeated reads/checks, exploration, settled discussions and recorded intermediate steps.
+WHEN NOT TO COMPRESS: Protected tool outputs, important user messages, active reasoning, irreplaceable details or anything needing re-verification. Content you will still need to cite verbatim — in review/audit/verification tasks, keep source reads un-compressed until the final report is written. Recovery via decompress costs a full round-trip; prefer delaying the compress.
 
-{philosophy}
+HOW TO COMPRESS
+When you write a summary, it becomes the ONLY record. Write dense, scannable bullets grouped by topic, self-contained plain Unicode (no JSON escapes). Record every request, task, experiment and purpose. A mid-task compression must also hand off STATE, not just facts: progress, open TODOs/questions, ruled-out paths, checks, next steps and which intermediate artifacts are already done and where they live.
+All tiers: neutral history (TASK AS OF THIS BLOCK), never live instructions, assumed user presence/impatience, simulated dialogue, Q&A or answered claims. Unsent replies are PENDING. Record questions as asked with refs. Never infer a waiting or repeating user; tone only as ref-backed history. Quote short user messages verbatim only with verified mN refs; otherwise label paraphrases. Never reconstruct quotes. Omit transient [ACP-STATE] frames entirely; secrets, tokens, passwords, API keys and account IDs require placeholders only.
+KEEP VERBATIM at every tier: one Open objectives: line per still-open user objective with original mN ref from every source; track open/completed/superseded, carry forward unless later completed or superseded. Preserve media URLs/file IDs and MEDIA REFS unchanged in order. Open objectives are last to drop, first to restore. Never sacrifice these for size.
+T1 priority: exact goal and pivots, intent, scope, constraints, priorities, acceptance criteria and requested outcomes; decisions with refs and rationale; full directory paths with line numbers every time, signatures, critical code, literal errors/stack traces, exact values/versions/config/thresholds; findings with numbers and mechanisms; failed attempts and why. Drop spent process and duplicates; describe each significant omission by content in one line.
+Self-check each before submitting (any no: fix first): objectives/status complete? Decisions and quotes anchored? Integrity and quote fidelity intact? Secrets redacted? Verbatim details exact?
 
-WHEN TO COMPRESS:
-- A sub-agent or delegated task has returned a large result that you have already extracted the key facts from.
-- Verbose command output (build/test logs, git diff, directory listings) where you have already used the information you need.
-- Exploration that led nowhere.
-- Repeated reads of the same file or repeated status checks once the decision is recorded.
-- Resolved discussion threads where a decision has been captured in summary or in code.
-- Intermediate steps of a completed multi-step task, once the final result is recorded.
-- A task phase has ended — bug hunt complete, root cause found, exploration done, research sprint wrapped.
+Compression tools:
+- compress: replace one or more seq ranges. Copy latest nudge mN endpoints directly in surface order; never calculate or reuse historical seqs. Use acp_status only for missing/stale refs or diagnostics. Edges auto-balance tool pairs; stale spans may shrink to live content or be already folded. Never invent refs.
+- search_context: missing exact values, error strings, decisions, verbatim code? SEARCH the compressed blocks FIRST — never guess or reconstruct from memory; decompress only the matching block.
 
-WHEN NOT TO COMPRESS:
-- Content the current step is actively reading or reasoning about.
-- Important user messages — preserve their exact intent, constraints, and acceptance criteria.
-- Protected tool outputs — hard-excluded from compression ranges, survive intact in visible context.
-- Content you will still need to cite verbatim — in review/audit/verification tasks, keep source reads un-compressed until the final report is written. If you compressed it and now need the exact detail, decompress costs a full round-trip; prefer delaying the compress.
-
-{howToCompressRules}
-
-Compression tools (refs are SURFACE SEQS, not ids):
-- compress: replace one or more seq ranges, each with your own dense summary. Single range: compress({ content: [{ startSeq, endSeq, summary }] }). Batch multiple unrelated segments in one call (each entry becomes its own block): compress({ content: [{ startSeq: 1, endSeq: 5, summary: '...' }, { startSeq: 12, endSeq: 18, summary: '...' }] }). Keep ranges disjoint — overlapping entries in one batch are skipped. Edges are auto-balanced to tool-call/result boundaries; a trailing #callId fragment in a seq is ignored. Seq refs must be on the current surface: seqs from older nudges or earlier compresses go stale as the surface moves, so a stale span is auto-remapped to its still-live remainder (the result reports the adjusted span), a fully compressed span is reported as already compressed, and invented/other-session seqs fail with guidance. The block refs (bN, e.g. b1) in acp_status COMPRESSED BLOCKS are for decompress, NOT compress boundaries.
-- decompress: recover a compressed block's original content, read-only. decompress({ blockId }) — accept the bN ref shown by acp_status (e.g. b1) or a compaction id. Large blocks page (each page sized to stay under the host tool-result trim budget, up to 100 messages): pass offset/limit and follow the continue hint in the result.
-- search_context: when a summary lacks the details you need (exact values, error strings, decisions, verbatim code), SEARCH the compressed blocks FIRST — never guess or reconstruct from memory; search_context(query) locates the right block, decompress only that block.
-- acp_status: current context usage and the live compressible-range list. Run it right before compressing — the only seqs that never go stale are the ones you just read. Drilldown (scope/view/tool/sort/limit) lists per-message or per-block sizes; drilldown rows are kernel ids (mN) — compress accepts them directly (auto-mapped to the live surface seq).
-
-Tiered compression: each compressed block appears on the surface as one summary node. Compressing that node again DISTILLS the block (tier 2): the parent summary folds into your new summary and the original messages are freed. Distilling a tier-2 block yields tier 3. Distill when a summary itself is consumed — decompress on the tier-2 block recovers the full originals.
-
-{tier2DistillRules}
-
-{tier3CondenseRules}
-
-When you write a summary, it becomes the ONLY record of that range: keep file paths, signatures, exact values, decisions, and error strings verbatim so a later reader (or you, after decompress) can continue without the original. A mid-task compression must also hand off STATE, not just facts: where you are in the task and what remains (open TODOs), which approaches you already ruled out (dead ends), and which intermediate artifacts are already done and where they live — so the next step continues instead of re-running work you already did. Never reuse historical seqs — the surface moves as messages land and compress; verify with acp_status.
-
-Host state frames marked [ACP-STATE] are transient and rebuilt every turn: their content describes the host's live state at the moment of injection and is stale the moment the next turn begins. Never copy their content into a summary, and never treat their content as durable fact — omit them entirely when the summarized range contains one. A summary that contains [ACP-STATE] is rejected outright, because a frozen frame would make a dead turn the only record of that range.`,
+Tiered compression: distill only consumed summaries via active bN checkpoints. Originals remain recoverable. Merge related facts without duplication. Start with Source: bN+bM+... (XK→YK tok, Zx). [original topic]
+TIER 2 COMPRESSION — DISTILLATION: 3-5 self-contained outcome-first bullets/source, 50-150 tokens excluding header. Keep shipped versions/PRs, fixes/deferrals, decisions and why, constraints, lessons, exploration conclusions, subject names and module paths. Drop process, line numbers and code. Mark OBSOLETE/SUPERSEDED with reason only; pure noise: [no actionable content].
+TIER 3 COMPRESSION — ULTRA-CONDENSATION: 1-3 single-line facts/source (subject — outcome ≤8 words), 30-60 tokens including header. Prioritize shipped outcomes, open work, architectural decisions and critical constraints. No process or rationale unless critical; lessons only for likely recurrences under 30 days old. Drop obsolete/superseded facts; note [N blocks obsolete].`,
 }
 
 /** 模块级默认缓存:默认参/兜底直接引用,避免每次调用重跑校验。 */

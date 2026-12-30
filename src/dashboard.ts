@@ -23,6 +23,7 @@ import { defaultCountTokens, type CompressionBlock } from 'acp-kernel'
 import { acpLedgerEvidence } from './block-ledger.ts'
 import { kernelConfigFor } from './config.ts'
 import { readTokenUsage } from './cost.ts'
+import { paybackLedger, paybackStats } from './payback-ledger.ts'
 import { hostPriceEvent } from './host-tokens.ts'
 import {
   allLogMessages, buildToolCallIndex, checkpointCompactionIdOf, extractEventText, isCheckpointNode, isEngineWrittenSummary,
@@ -187,6 +188,7 @@ export interface DashboardSession {
     totalSavedTokens: number
     foldCount: number
     usageTotals: DashboardTimeline['usageTotals']
+    payback: ReturnType<typeof paybackStats>
   }
   timeline: DashboardTimelinePoint[]
   compactions: DashboardCompactionMark[]
@@ -748,6 +750,7 @@ export async function collectDashboardSnapshot(
       totalSavedTokens: timeline.totalSavedTokens,
       foldCount: timeline.foldCount,
       usageTotals: timeline.usageTotals,
+      payback: paybackStats(paybackLedger(events)),
     },
     timeline: timeline.points,
     compactions: timeline.compactions,

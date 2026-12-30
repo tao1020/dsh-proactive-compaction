@@ -37,6 +37,8 @@ src/
 ├── dashboard.ts    # Read-only Context insights: keep the model window and ACP input budget separate. Group only confirmed direct and nested tool calls; keep each summary and its savings.
 ├── native-policy.ts # Resolve the bound agent preset before the root. Estimate the native line only from a real window; only auto: false proves it is disabled.
 ├── batch-policy.ts # Count intervening model responses since the last confirmed ACP tool replacement. The engine shares the five-request cooldown and 10,000 net token floor between reminders and the model tool.
+├── payback.ts      # Price eligible reminder batches in surface order. Forecasts are not invoices.
+├── payback-ledger.ts # Rebuild bounded observations from committed ACP checkpoints and reported usage.
 ├── tools.ts        # M3: compress / decompress / search_context / acp_status (status rendered via kernel buildStatusReport) + per-range verifiedReadings accepted and echoed in the compress result (`verified: …`, non-empty only) + `edgeRefForSeq` maps resolved surface edges to kernel refs (bare seq → multi-call sub-id → nearest live-surface node, issue #155) — rule 18 + same-span batch ranges deduped before applyCompression with advisory notes (issue #201)
 ├── nudge.ts        # M4: template rendering is the SINGLE path for both defaults and config.prompts overrides (v0.2.29; the old kernel renderNudgeText default path + seq-table adaptation was retired when the default copy turned imperative); seq-range table, tier line, array-form note and batch tip all rendered from config.prompts; normal reminders can repeat after a landed model batch, cooldown and significant growth; emergency nudges capped per user turn (issue #108) + `[+N images]` suffix on media-bearing range rows. Since 0.5.2 the HOW TO COMPRESS / KEEP VERBATIM guidance is RESTORED into every nudge body (the old stripNudgeGuidance slimming was REVERSED: a fixed-prefix system prompt gets diluted in long flash sessions, so the repeated guidance is load-bearing, not waste) — rule 19 — rule 18
 ├── system-prompt.ts# M4: one-time ACP guidance section
@@ -97,15 +99,11 @@ These are NOT style preferences — each cost a live-session bug:
 
 20. **Durable compaction events MUST name an EXACT current surface span at write time — validate before any append (issue #201)** — the released readers enforce a load-time invariant on every `compaction/summary` / `compaction/prune` event: `shadowedSeqs` must name an exact current surface span (non-empty, both `shadowedRange` edges present on the surface, element-wise positional equality with the slice between them); a violation makes the WHOLE session log unloadable forever (live report: DSH 0.2.0-rc.2's v3-to-v4 reader rejected the session at load with "compaction/summary shadowedSeqs do not name an exact current surface span"). The engine used to write events BEFORE its only failing step: `runCompactionTransaction` (src/region.ts) pre-validated only LOG presence (`eventAtOf`), which passes for edges an earlier transaction already shadowed (the append-only log keeps them forever), so a stale/duplicate span wrote compaction/start + a dead compaction/summary (`shadowedSeqs: []` — `shadowedSeqsOf` silently degrades once the edges leave the surface) and only then threw "sourceEventSeqs must not be empty" from the host's replace, leaving the dead transaction plus a compensating end. The live trigger was batch compress: several requested ranges can resolve to ONE balanced span (single tool results expand outward to the enclosing pair, rule 4) and `handleCompress` never deduped them — the kernel stamps a block per requested range, and the second per-block transaction ran over the already-replaced span. Fix, three layers in the same failure domain: (a) `isExactSurfaceSpan` (src/region.ts) mirrors the reader invariant exactly and gates BOTH writers before any append — `runCompactionTransaction` (protecting all three entry points: the compress tool, `/acp-prune compress`, overflow recovery) and `hideSurfaceSeqs` (the prune path is validated identically by readers; now exported test-only, like `buildSearchDocs`) — so impossible inputs fail as clean zero-write errors; `shadowedSeqsOf` stays silent because read-only probes treat empty as legitimate; (b) `handleCompress` dedupes ranges by `${startRef}::${endRef}` in the RESOLUTION loop, before `applyCompression` (feeding the same span twice makes the kernel stamp phantom blocks that can never get durable ledger rows), reporting each duplicate as an advisory note; (c) a defense-in-depth skip-note right before each per-block transaction in case the kernel still returns a block whose span left the surface — skipping keeps the rest of the batch landing instead of throwing mid-batch. Regression: tests/dead-transaction.test.ts (zero-write double transaction; two single-result batch ranges land exactly ONE block; invariant oracle with poisoned-shape teeth; prune guard) + the rewritten M5 pair in tests/region.test.ts (stale-span re-compression is zero-write; the compensating-end backstop is kept alive via a simulated post-start failure).
 
+21. **Keep pricing out of safety decisions.** Gate ordinary reminders, not already written summaries. Never veto an emergency for economic reasons. Keep forecasts optional inside the existing rawOutput envelope. Missing prices or usage are unknown, not zero. See [compression payback](docs/payback-design.md).
+
 ## 4. Development standards
 
-```bash
-npm install
-npm run typecheck   # strict TS, --noEmit
-npm test            # node --import tsx --test tests/*.test.ts tests/kernel-upstream/*.test.ts
-npm run build       # tsup (inlines acp-kernel) + tsc --emitDeclarationOnly
-npm run test:e2e   # node scripts/e2e/run-e2e.mjs (host harness; needs the build — it loads dist/index.js)
-```
+Follow [the local build instructions](docs/INSTALL.md) in a separate checkout. Use Node.js 22.15 or later for the full test suite. Run `npm ci --legacy-peer-deps`, optionally `npm run build:native`, then `npm run build`. Run `npm run typecheck` and `npm test` before linking the directory.
 
 - **No `as any`**, **No `@ts-ignore`**, No `require` in tests (ESM; use static imports).
 - Add a regression test for every bug fix (see tests/ for the battle-report tests: CJK estimation, stale-range filtering, lone tool expansion, legacy backfill).
@@ -128,7 +126,7 @@ Every piece of human-facing text — PR titles, PR descriptions, commit messages
 
 ### Commit messages
 
-The convention applies to the **squash-merge subject on main**, which IS the PR title (main is branch-protected; see §5). **Commits inside a PR are free-form** — only the final squash subject is constrained. Single-line subject, prefix by change kind (the description after the prefix is free-form, keep it informative):
+The convention applies to the **squash-merge subject on master**, which is the PR title. **Commits inside a PR are free-form** — only the final squash subject is constrained. Single-line subject, prefix by change kind (the description after the prefix is free-form, keep it informative):
 
 - `(feat) <summary>` — feature work (e.g. `(feat) tier-2/3 block distillation — …`)
 - `(fix) <summary>` — bug fixes
@@ -138,7 +136,7 @@ The convention applies to the **squash-merge subject on main**, which IS the PR 
 - `docs: <summary>` — documentation only (README, docs/, AGENTS.md)
 - `release vX.Y.Z` — the release commit, exactly as in §5 (unchanged)
 
-The PR title is enforced by CI (`.github/workflows/pr-lint.yml` → `scripts/check-pr-title.mjs`), since a squash merge turns it into the main-branch commit (e.g. `(feat) guide multi-segment batch compress + regression test`). Contributor guidance lives in CONTRIBUTING.md. PR merges stay human-only (§5).
+Check the PR title locally with `node scripts/check-pr-title.mjs "<title>"`. Contributor guidance lives in CONTRIBUTING.md. PR merges stay human-only (§5).
 
 ## 4b. acp-kernel upgrade policy (the kernel WILL move on)
 
@@ -164,22 +162,16 @@ The PR title is enforced by CI (`.github/workflows/pr-lint.yml` → `scripts/che
 
 If a kernel major version breaks the seam contracts, treat it as a porting task: re-verify against docs/dsh-porting-verification.md before shipping.
 
-## 5. Release workflow
+## 5. Local installation and source tags (personal fork)
 
-Pre-flight (ALL must pass): `npm run typecheck && npm test && npm run build`.
-
-1. Bump version: `npm version <patch|minor|major> --no-git-tag-version` (bug fixes → patch).
-2. Update the `vX.Y.Z` references in `README.md`, `README.en.md`, `docs/README.md`, `docs/index.md` (Beta notice + Release links).
-3. `npm publish`.
-4. Open the release PR (package.json + package-lock.json + docs — no dist to carry); the dist-bot refreshes main's `dist/` automatically after the merge if the build output changed.
-5. `gh release create vX.Y.Z` (tags the merged main HEAD — if the merge changed the build output, wait for the dist-bot commit to land first, so `#<tag>` installs carry the final artifacts) with notes listing fixes + live verification data. **Credit every contributor other than the repository owner, by GitHub username** — every merged PR author (any size: a bug fix, one-line doc fix, typo — not just business-logic PRs), plus issue reporters and reviewers a release covers. A note that omits a contributor's credit is incomplete and has been missed repeatedly.
-6. GitHub Pages rebuilds automatically (workflow `pages.yml`).
-
-> **`dist/` is committed to the repository** (issue #92): git-source installs (`github:` spec — the form the plugin store shows) ship the repo verbatim, and pnpm ≥10/11 blocks dependency build scripts by default (`allowBuilds`), so the package must install with ZERO build steps and a runnable `dist/` present. Consequences: ① contributors never rebuild/commit `dist/` by hand and PR branches never carry it — the dist-bot (`.github/workflows/dist-bot.yml`) rebuilds and pushes one fresh-`dist/` commit directly to main after every merge that can change the build output (`src/**`, `package.json`, `package-lock.json`, `tsup.config.ts`), which requires main's branch protection to have `enforce_admins` disabled and the `DIST_BOT_TOKEN` secret (the maintainer's fine-grained PAT — the only credential that pushes directly to main; humans still land everything via PRs); the CI drift check ("Check committed dist matches the source", `.github/workflows/ci.yml`) no longer gates PRs — it backstops on a daily schedule and on the bot's own commits; main's dist is at most a couple of minutes stale right after a merge; ② NEVER add a `prepare`/`preinstall`/`install`/`postinstall` script to package.json — pnpm gates a git-hosted package's `prepare` behind an `allowBuilds` key containing the exact commit hash ([pnpm#12367](https://github.com/pnpm/pnpm/issues/12367)), so its mere presence hard-fails git installs; the contract is guarded by `tests/package-artifacts.test.ts`. Rationale and rejected alternatives: docs/git-source-install-design.md.
+1. Update the package and lockfile versions and the version references in the documentation.
+2. Build and test locally (§4). For a native install, run the tests with both `ACP_NATIVE=off` and `ACP_NATIVE=required`. Verify the loaded backend in the new checkout.
+3. Link the absolute root of the verified checkout using the DSH plugin manager. Check the installed version, enabled state, and settings; retain the previous checkout for rollback.
+4. Back up the source via a PR to `master`. Verify the merged tree, then tag the corresponding release branch. Do not commit generated files, run remote CI, publish to npm, or upload release assets. Rebuild before linking a restored checkout.
 
 > PR merges are **human-only**. The Agent MUST NEVER merge any PR.
 >
-> **`main` is branch-protected** (required checks `ci` + `pr-title`; `enforce_admins` disabled): every HUMAN change lands via a PR. The only direct pushes are the maintainer's own admin credential and the dist-bot's `DIST_BOT_TOKEN` PAT (refreshing `dist/` after a merge — see the dist-bot consequence above). No reviewer approval is required (solo maintainer). See CONTRIBUTING.md.
+> Keep changes on a personal branch until reviewed. Respect repository protections.
 
 ## 6. Upstream & attribution
 

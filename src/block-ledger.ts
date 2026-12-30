@@ -23,6 +23,9 @@
  */
 
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+import type { PaybackStamp } from './payback.ts'
+
+export const RATE_CARD = 'openai-standard-2026-12-30'
 
 /** Marker key identifying an ACP block-ledger payload inside a `compaction/summary` rawOutput text block. */
 export const ACP_BLOCK_LEDGER_MARKER = '$dshAcpBlockLedger'
@@ -35,6 +38,7 @@ export const ACP_BLOCK_LEDGER_VERSION = 1
  * instead of collapsing everything to tier 1, plus B3's verified readings.
  */
 export interface AcpBlockLedgerPayload {
+  readonly payback?: PaybackStamp
   /** Compression tier: 1 (message range), 2 (distills tier-1), 3 (distills tier-2). */
   readonly tier?: 1 | 2 | 3
   /** The acp-kernel block id (`bN`) created for this transaction. */
@@ -51,6 +55,23 @@ export interface AcpBlockLedgerPayload {
   readonly verifiedReadings?: readonly string[]
 }
 
+function isPaybackStamp(value: unknown): value is PaybackStamp {
+  if (!value || typeof value !== 'object') return false
+  const row = value as Record<string, unknown>
+  const numeric = (v: unknown) => typeof v === 'number' && Number.isFinite(v)
+  if (row.strategy !== 'payback-v1' || (row.card !== null && row.card !== RATE_CARD)) return false
+  if (!['accept', 'safety', 'emergency'].every(k => typeof row[k] === 'boolean')) return false
+  if (!['tokens', 'net', 'suffix', 'summary', 'reminder', 'min', 'strong', 'urgent', 'growth', 'limit', 'horizon']
+    .every(k => numeric(row[k]))) return false
+  if (!['native', 'hit', 'nativeUsd'].every(k => row[k] === null || numeric(row[k]))) return false
+  if (typeof row.hit === 'number' && (row.hit < 0 || row.hit > 1)) return false
+  if (!['tokens', 'suffix', 'summary', 'reminder', 'growth', 'limit', 'horizon'].every(k =>
+    Number.isSafeInteger(row[k]) && Number(row[k]) >= 0)) return false
+  const estimate = row.estimate as Record<string, unknown> | null
+  return estimate === null || (!!estimate && ['generation', 'management', 'rebuild', 'rebuildTokens', 'perRequest',
+    'premium', 'nativeCredit', 'margin', 'breakEven'].every(k => numeric(estimate[k])))
+}
+
 /** True only for an array whose every element is a string. */
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === 'string')
@@ -65,6 +86,7 @@ function isStringArray(value: unknown): value is string[] {
  */
 export function encodeAcpBlockLedger(payload: AcpBlockLedgerPayload): ContentBlock[] {
   const obj: Record<string, unknown> = { [ACP_BLOCK_LEDGER_MARKER]: ACP_BLOCK_LEDGER_VERSION }
+  if (payload.payback !== undefined) obj.payback = payload.payback
   if (payload.tier !== undefined) obj.tier = payload.tier
   if (payload.kernelBlockId !== undefined) obj.kernelBlockId = payload.kernelBlockId
   if (payload.topic !== undefined) obj.topic = payload.topic
@@ -111,6 +133,7 @@ function readAcpBlockLedger(rawOutput: unknown): AcpBlockLedgerPayload | undefin
       // Mutable accumulator (the public payload type is readonly); returning it
       // satisfies AcpBlockLedgerPayload because mutable props are assignable to readonly.
        const result: {
+         payback?: PaybackStamp
          tier?: 1 | 2 | 3
          kernelBlockId?: string
          topic?: string
@@ -119,6 +142,7 @@ function readAcpBlockLedger(rawOutput: unknown): AcpBlockLedgerPayload | undefin
          effectiveMessageIds?: string[]
          verifiedReadings?: string[]
        } = {}
+       if (isPaybackStamp(record.payback)) result.payback = record.payback
        if (record.tier === 1 || record.tier === 2 || record.tier === 3) result.tier = record.tier
        if (typeof record.kernelBlockId === 'string') result.kernelBlockId = record.kernelBlockId
        if (typeof record.topic === 'string') result.topic = record.topic

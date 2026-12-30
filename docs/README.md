@@ -2,9 +2,9 @@
 
 [English](./README.md) · [简体中文](../README.md) · [项目主页](https://github.com/tao1020/dsh-proactive-compaction)
 
-> **Fork** — [tao1020/dsh-proactive-compaction](https://github.com/tao1020/dsh-proactive-compaction) publishes installable builds on [GitHub Releases](https://github.com/tao1020/dsh-proactive-compaction/releases). The npm package is maintained by [JiewiW/dsh-proactive-compaction](https://github.com/JiewiW/dsh-proactive-compaction).
+> **Fork** — [tao1020/dsh-proactive-compaction](https://github.com/tao1020/dsh-proactive-compaction) stores source and tags only from v0.15.0. [Build locally and link the checkout](INSTALL.md). The npm package belongs to [upstream](https://github.com/JiewiW/dsh-proactive-compaction).
 
-> **⚠️ Beta** — this project (v0.14.1) and the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) are both in **public beta**: do not use in engineering / production environments.
+> **⚠️ Beta** — this project (v0.15.0) and the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) are both in **public beta**: do not use in engineering / production environments.
 
 Model-driven context management (Active Context Pruning / ACP) for the DeepSeek Harness. Its design derives from [billion-context-pi](https://github.com/ranxianglei/billion-context-pi). The compression core is based on [acp-kernel](https://github.com/ranxianglei/acp-kernel) and maintained in this repository.
 
@@ -14,6 +14,7 @@ Model-driven context management (Active Context Pruning / ACP) for the DeepSeek 
 |---|---|
 | [Home (web)](index.md) | GitHub Pages landing page — intro, philosophy video, quick links |
 | [Installation & verification](INSTALL.md) | Mount in a real DSH deployment; step-by-step verification checklist; rollback |
+| [Compression payback](payback-design.md) | Cache rebuilds, rates, decision thresholds and limits of local estimates |
 | [Optional Rust core](native-core-design.md) | Fallback rules, memory accounting and reproducible comparisons with TypeScript |
 | [Porting feasibility analysis](dsh-porting-analysis.md) | Initial study: Pi ↔ DSH API mapping, the core difficulty (no in-memory message rewrite hook), three porting paths |
 | [Porting verification report](dsh-porting-verification.md) | The verified evidence behind every claim, plus the **v0.1.1 long-session battle report** (6 bugs found and fixed in real use) |
@@ -47,9 +48,9 @@ src/
 └── commands.ts     # M4: /acp-prune slash command
 ```
 
-## 📦 Releases
+## 源码版本
 
-完整发布历史（每版的变更记录与致谢）见 [GitHub Releases](https://github.com/tao1020/dsh-proactive-compaction/releases) —— 仓库文档不再维护历史镜像，避免与发布页不一致。
+从 [Git 标签](https://github.com/tao1020/dsh-proactive-compaction/tags)选择版本，按[安装指南](INSTALL.md)在本机构建。
 
 ## 🔗 Quick links
 

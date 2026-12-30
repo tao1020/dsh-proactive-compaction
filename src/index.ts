@@ -1004,7 +1004,8 @@ export class AcpCompactionEngine extends CompactionEngine {
       const window = await this.windowFor(payload.agent, payload.modelSelection)
       const outcome = buildNudge(
         payload.agent,
-        { ...env, modelContextLimit: window.limit, nativeThreshold: window.nativeThreshold },
+        { ...env, modelContextLimit: window.limit, nativeThreshold: window.nativeThreshold,
+          route: payload.modelSelection ?? routeFor(payload.agent), forceNormal: this.config.forceCompress === 'tools-only' },
         this.lastNudgeTurn,
         this.emergencyNudges,
         () => {

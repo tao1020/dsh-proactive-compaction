@@ -4,7 +4,7 @@
 
 早期 fork 自 [ranxianglei/billion-context](https://github.com/ranxianglei/billion-context)，此后由本仓独立维护。`kernel/` 基于 [acp-kernel](https://github.com/ranxianglei/acp-kernel)，DeepSeek Harness 适配层（`src/`）为原创。
 
-> 当前版本 0.14.1，仍在开发中；DeepSeek Harness 自身也处于公开测试版。请勿用于生产环境，后续版本可能有破坏性变更。
+> 当前版本 0.15.0，仍在开发中；DeepSeek Harness 自身也处于公开测试版。请勿用于生产环境，后续版本可能有破坏性变更。
 
 [English](./README.en.md)
 
@@ -23,17 +23,15 @@ DeepSeek Harness 自带的 `compaction-basic` 在用量到阈值时自动生成�
 
 ## 安装
 
-需要 Node >= 20。适配 DSH 0.4.0-alpha.1（本机验证可用）；更早的 DSH 线没有在本机验证过，peer 范围只开 `>=0.4.0-alpha.1 <0.5.0-0`。本 fork 的新版本通过 GitHub 标签安装（npm 上的同名包仍由上游发布）；推荐用 bundle，装完不用手工配置：
+需要 Node.js 20 或更高版本。DSH 依赖范围为 `>=0.4.0-alpha.1 <0.5.0-0`，本机验证版本为 `0.4.0-alpha.1`。
 
-```bash
-dsh plugin --profile web add github:tao1020/dsh-proactive-compaction#v0.14.1
-```
+从 `v0.15.0` 起，本仓库只备份源码和标签，不发布安装包。请在独立副本中按[安装指南](docs/INSTALL.md)依次运行 `npm ci --legacy-peer-deps`、可选的 `npm run build:native` 和 `npm run build`。在 DSH 插件管理器中用项目根目录的绝对路径链接安装，并保留该目录。
 
-这条命令会把包和 [cordis.patch.yml](cordis.patch.yml) 挂进该 profile 的组合层。补丁做两件事：禁用 `compaction-basic`（同一 realm 只能有一个 `ctx.compaction` 后端），以及把本引擎挂到 host 平面——下面四个工具、`/acp-prune` 命令、nudge 和提示词段对该 profile 的所有模式生效。
+链接安装会把包和 [cordis.patch.yml](cordis.patch.yml) 挂进该 profile 的组合层。补丁做两件事：禁用 `compaction-basic`（同一 realm 只能有一个 `ctx.compaction` 后端），以及把本引擎挂到 host 平面——下面四个工具、`/acp-prune` 命令、nudge 和提示词段对该 profile 的所有模式生效。
 
 装完重启 `dsh`，新开会话执行 `/acp-prune status`，或让模型调用 `acp_status`，能看到块账本就说明挂上了。
 
-`dist/` 已提交到仓库，从 git 源安装不需要构建。若安装 npm 上的上游同名包，纯 `npm install dsh-proactive-compaction` 只装包、不改 profile，需要自己写组合行：
+若安装 npm 上的上游同名包，纯 `npm install dsh-proactive-compaction` 只装包、不改 profile，需要自己写组合行：
 
 ```yaml
 - id: compaction-basic
@@ -48,7 +46,7 @@ dsh plugin --profile web add github:tao1020/dsh-proactive-compaction#v0.14.1
 
 ### 可选的 Rust 加速
 
-从 `v0.13.0` 起，Rust 可加速历史搜索、部分长会话检查和中日韩文本的 token 估算，不改变压缩规则或会话格式。**上面的 Git 安装不含原生库，使用 TypeScript。** 要启用 Rust，请选择[该版本](https://github.com/tao1020/dsh-proactive-compaction/releases/tag/v0.14.0)中与平台和架构匹配的加速包，或从同一提交构建插件和原生库。
+**跳过原生库构建时，插件使用 TypeScript。** Rust 可加速历史搜索、部分长会话检查和中日韩文本的 Token 估算。要启用加速，请用同一提交构建插件和原生库。不要混用旧版预编译包。
 
 默认 `ACP_NATIVE=auto`，缺库或调用抛错时改用 TypeScript。要关闭加速，在启动 DSH 前设置 `ACP_NATIVE=off` 并重启进程。详见[安装和验证](docs/INSTALL.md)及[实测结果与限制](docs/native-core-design.md)。
 
@@ -65,6 +63,8 @@ dsh plugin --profile web add github:tao1020/dsh-proactive-compaction#v0.14.1
 
 ACP 提醒模型把已经用完、互不重叠的区间放进一次 `compress` 调用。ACP 只计算通过校验的区间，用原文大小减去带前缀的摘要大小。整批预计净省不足 10,000 个 Token 时，ACP 会暂缓压缩，不写摘要，也不自动排队。比如两段分别能省 6,841 和 5,237 个 Token，单独提交都不够，合在一起能省 12,078 个 Token。
 
+从 `v0.15.0` 起，普通提醒还会比较缓存重建、提醒和摘要费用。预计后续收益超过成本的 1.25 倍才提醒。临近上限时优先保留空间。模型可在下一步工作中顺带压缩，任务快结束时可跳过普通压缩。详见[回本估算](docs/payback-design.md)。
+
 模型成功压缩后，接下来 5 次模型请求不发普通提醒，也不接受普通压缩。第 6 次请求起可以再压。一次调用生成多条摘要只算一批，冷却期跨用户轮次和重启仍有效。同一轮里，只有上次普通提醒后模型确实压缩成功、上下文又明显增长，并且满足冷却和收益要求，ACP 才会再发普通提醒。
 
 紧急提醒不受冷却期和最低收益限制，每轮最多发 3 次，仍会保护不能压缩的内容。手动命令和溢出恢复不受这两项限制。
@@ -77,6 +77,7 @@ web 端设置页会多一个「上下文压缩 (ACP)」标签页，里面有强�
 
 - 压缩次数下方显示相比未压缩少占的 Token 数和百分比。每次用被替换内容的大小减去摘要和保留引用的大小，累计得到净节省量。节省比例 = 净节省量 ÷（当前用量 + 净节省量）。有些旧记录只能按摘要正文估算。缺少必要数据时，面板会说明原因并隐藏比例。
 - 展开“费用参考”可查看全会话的对话和额外摘要用量，以及最近一次压缩前后的输入和缓存变化。若前后两次请求使用同一模型和服务商且有缓存明细，可输入每百万 Token 的单价试算这两次输入费用。单价只在当前面板中使用。日志没有实际账单，节省比例无法换算成整段会话省下的金额。
+- “上下文洞察”和 `/acp-prune status` 还显示 ACP 局部净收益估算、已回本批次和未知批次。仅对能识别价格和用量的批次估算。旧记录不补算。
 - 顶部单独列出模型窗口、DSH 原生压缩线和 ACP 输入预算。手动上限只影响 ACP，不改变模型窗口或原生压缩线。
 - 模型窗口优先取自请求记录。实时窗口缺失时可用同一路由的本地投影或已解析的模型窗口补充。历史曲线仅使用对应请求的记录，切换模型后会分段显示。
 - DSH 按下一次请求的预计用量判断是否压缩。面板优先读取当前智能体预设的原生策略，再查全局策略。全局运行 ACP 时，预设仍可能启用原生压缩。只能用默认策略时标为“估算”，明确关闭或无法计算时不画线。
