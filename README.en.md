@@ -94,6 +94,8 @@ Automatic detection is on by default. ACP uses the session window or looks up th
 
 The initial, strong and emergency reminder levels default to 45%, 70% and 85%. When the native threshold is available, ACP caps the emergency level at 90% of it and lowers the other levels if needed. For a 258,400-token window the default native threshold is 225,632, so the ACP emergency level is at most 203,068. Reminders do not write summaries. DSH may still act first if usage jumps or the model ignores a reminder.
 
+Set `alignEmergencyToNative: true` in the composition row to match the native line within the ACP budget. DSH may run first. Without a known native line ACP uses the configured percentage.
+
 Use `preset` to choose a starting set of ratios:
 
 | `preset` | min / max / emergency | Effect |

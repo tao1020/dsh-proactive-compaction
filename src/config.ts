@@ -52,6 +52,8 @@ export interface KernelConfigInput {
   readonly nudgeMaxContextLimitPct?: number
   /** Emergency nudge threshold (bypasses per-turn dedup; capped at 3 injections per user turn — issue #108). Kernel default: 0.95. */
   readonly nudgeEmergencyThresholdPct?: number
+  /** Follow the native threshold exactly when available; otherwise use the configured percentage. */
+  readonly alignEmergencyToNative?: boolean
   /** Any other acp-kernel Config override (the billion-context-pi escape hatch). */
   readonly coreOverrides?: Partial<Config>
 }
@@ -82,11 +84,20 @@ export function kernelConfigFor(input: KernelConfigInput): Config {
       ...input.coreOverrides?.nudge,
     },
   })
-  // Keep the last reminder at least 10% ahead of the native fallback. Use
+  // By default keep the last reminder 10% ahead of the native fallback. Use
   // the same denominator as the kernel, even with custom band overrides.
   const base = config.bandBaseLimit ?? config.modelContextLimit
   if (input.nativeThreshold && base > 0) {
     const nudge = config.nudge
+    if (input.alignEmergencyToNative === true && input.nativeThreshold <= base) {
+      // Keep explicit lower bands unless they would cross the native line.
+      nudge.emergencyThresholdPct = input.nativeThreshold / base
+      if (nudge.maxContextLimitPct >= nudge.emergencyThresholdPct) {
+        nudge.maxContextLimitPct = nudge.emergencyThresholdPct * 0.9
+        nudge.minContextLimitPct = Math.min(nudge.minContextLimitPct, nudge.maxContextLimitPct * 0.9)
+      }
+      return config
+    }
     const ceiling = Math.floor(input.nativeThreshold * 0.9) / base
     if (ceiling < nudge.emergencyThresholdPct) {
       nudge.emergencyThresholdPct = ceiling

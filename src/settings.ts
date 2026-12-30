@@ -248,6 +248,7 @@ function markVolatile<T>(schema: T): T {
  * exists from the 0.2.0 line's schemastery onward (see the helper).
  */
 export const AcpPluginConfigSchema = z.object({
+  alignEmergencyToNative: z.boolean().default(false),
   modelContextLimit: markVolatile(z.number().step(1).min(1).description(MODEL_CONTEXT_LIMIT_DESCRIPTION)),
   autoModelContextLimit: markVolatile(z.boolean()),
   nudgeMinContextLimitPct: markVolatile(z.number().min(0).max(1)),
